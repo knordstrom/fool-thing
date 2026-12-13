@@ -238,11 +238,13 @@ def test_charts_extra_rendering():
     assert "<svg" in charts.waterfall([{"label": "x", "contribution": 0.2}])
 
 
-def test_demo_loads_a_small_synthetic_dataset(conn, settings):
+def test_demo_loads_real_prices_not_synthetic_ones(conn, settings, demo_prices):
     stats = load_demo(conn, settings, count=20)
     assert stats["recommendations"] == 20
     assert stats["dataset"]["with_features"] > 0
-    assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 20
+    assert stats["prices"]["tickers"] == 13
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices").fetchone()[0] == 13
 
 
 def _demo_counts(conn) -> dict:
@@ -252,17 +254,18 @@ def _demo_counts(conn) -> dict:
     }
 
 
-def test_demo_is_repeatable_and_does_not_duplicate(conn, settings):
+def test_demo_is_repeatable_and_does_not_duplicate(conn, settings, demo_prices):
     first = load_demo(conn, settings, count=15)
     snapshot = _demo_counts(conn)
     second = load_demo(conn, settings, count=15)
     assert first["recommendations"] == second["recommendations"] == 15
     assert _demo_counts(conn) == snapshot
     assert conn.execute("SELECT COUNT(*) FROM emails WHERE source = 'demo'").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 13
+    assert conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices").fetchone()[0] == 13
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
 
 
-def test_demo_does_not_confuse_a_real_row_mentioning_the_demo(conn, settings):
+def test_demo_does_not_confuse_a_real_row_mentioning_the_demo(conn, settings, demo_prices):
     from foollab.demo import DemoDatabaseError
     from foollab.ingest import store_email, store_recommendation
     from foollab.parser import Evidence, ParsedRecommendation
@@ -287,17 +290,27 @@ def test_demo_does_not_confuse_a_real_row_mentioning_the_demo(conn, settings):
     assert conn.execute("SELECT COUNT(*) FROM recommendations WHERE id = ?", (rec_id,)).fetchone()[0] == 1
 
 
-def test_demo_refuses_real_prices_without_recommendations(conn, settings):
+def test_demo_refuses_foreign_ticker_prices(conn, settings, demo_prices):
     from foollab.demo import DemoDatabaseError
 
     conn.execute(
-        "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('AAPL','2024-01-02',999,999,'real')"
+        "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('IBM','2024-01-02',999,999,'real')"
     )
     conn.commit()
     with pytest.raises(DemoDatabaseError):
         load_demo(conn, settings, count=5)
-    row = conn.execute("SELECT close, source FROM prices WHERE ticker = 'AAPL'").fetchone()
+    row = conn.execute("SELECT close, source FROM prices WHERE ticker = 'IBM'").fetchone()
     assert row["close"] == 999 and row["source"] == "real"
+
+
+def test_demo_refreshes_prices_for_its_own_tickers(conn, settings, demo_prices):
+    conn.execute(
+        "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('AAPL','2024-01-02',999,999,'yahoo')"
+    )
+    conn.commit()
+    stats = load_demo(conn, settings, count=5)
+    assert stats["recommendations"] == 5
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
 
 
 def test_demo_refuses_to_mix_with_real_recommendations(conn, settings):
@@ -310,15 +323,20 @@ def test_demo_refuses_to_mix_with_real_recommendations(conn, settings):
     assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 1
 
 
-def test_demo_does_not_train_or_score(conn, settings):
+def test_demo_trains_only_on_real_prices(conn, settings, demo_prices):
     from dataclasses import replace
 
-    stats = load_demo(conn, replace(settings, allow_synthetic_training=False), count=15)
-    assert stats["models"].startswith("skipped")
-    assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == 0
+    stats = load_demo(conn, replace(settings, allow_synthetic_training=False), count=70)
+    assert isinstance(stats["models"], dict)
+    artifacts = [
+        json.loads(row["artifact"])
+        for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model'").fetchall()
+    ]
+    assert artifacts, "the demo should train with real prices"
+    assert all(artifact["synthetic_rows"] == 0 for artifact in artifacts)
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
     steps = {row[0] for row in conn.execute("SELECT DISTINCT step FROM pipeline_runs").fetchall()}
-    assert "train" not in steps
+    assert "train" not in steps  # the demo does not seed a fake training row
 
 
 def test_scorecard_ignores_predictions_from_unusable_models(conn):
@@ -344,3 +362,32 @@ def test_scorecard_ignores_predictions_from_unusable_models(conn):
 
     assert scorecard(conn, 252)["n_resolved"] == 6            # only the historical run
     assert scorecard(conn, 252, allow_synthetic=True)["n_resolved"] == 7
+
+
+def test_demo_fails_loudly_when_real_prices_are_unavailable(conn, settings, monkeypatch):
+    from foollab.demo import DemoDataError
+    from foollab.market.store import FetchReport
+
+    monkeypatch.setattr(
+        "foollab.demo.ensure_many",
+        lambda *args, **kwargs: [FetchReport("AAPL", None, 0, error="provider down")],
+    )
+    with pytest.raises(DemoDataError, match="no synthetic fallback"):
+        load_demo(conn, settings, count=5)
+    assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 0
+
+
+def test_demo_refuses_prices_that_arrive_synthetic(conn, settings, monkeypatch):
+    from foollab.demo import DemoDataError
+    from foollab.market.store import FetchReport
+
+    def fake(conn, tickers, start, end, settings, *, allow_network=True, providers=None):
+        conn.execute(
+            "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('AAPL','2024-01-02',1,1,'synthetic')"
+        )
+        conn.commit()
+        return [FetchReport(ticker, "synthetic", 1) for ticker in tickers]
+
+    monkeypatch.setattr("foollab.demo.ensure_many", fake)
+    with pytest.raises(DemoDataError, match="synthetic"):
+        load_demo(conn, settings, count=5)

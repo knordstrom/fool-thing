@@ -1,9 +1,14 @@
-"""Synthetic demo data.
+"""Demo data: fictional recommendations, real market prices.
 
-This exists so the interface can be explored without handing over a mailbox or
-waiting for a network. Every price it writes is tagged `synthetic`, the UI says
-so, and the analysis it produces is deliberately not a claim about the Motley
-Fool: it is a claim about a random walk.
+The recommendation stream is fabricated so the interface can be explored
+without handing over a mailbox, but every price comes from the configured
+historical provider (Yahoo by default). There is no synthetic fallback: if a
+ticker cannot be priced, the demo fails and names the ticker instead of
+inventing history.
+
+The demo owns its database. It refuses to run beside recommendations it did not
+create, or beside price history for tickers outside its own universe, and it
+clears its own rows before reseeding so repeated runs are stable.
 """
 
 from __future__ import annotations
@@ -15,8 +20,8 @@ from datetime import UTC, date, datetime, timedelta
 
 from .config import Settings
 from .dataset import build_dataset
-from .market.providers import SyntheticProvider
-from .market.store import upsert_bars
+from .market.store import ensure_many
+from .model import train
 from .ranking import rank
 
 DEMO_TICKERS = [
@@ -34,56 +39,99 @@ DEMO_TICKERS = [
     ("TSLA", "Tesla"),
 ]
 DEMO_ANALYSTS = ["David Gardner", "Tom Gardner", "Ron Gross", "Brian Feroldi", "Emily Flippen", "Jason Moser"]
-DEMO_EVIDENCE = '[{"kind": "source", "detail": "synthetic demo row"}]'
+DEMO_EVIDENCE = '[{"kind": "source", "detail": "demo recommendation"}]'
+DEMO_SYMBOLS = [ticker for ticker, _ in DEMO_TICKERS]
 
 
-class DemoDatabaseError(RuntimeError):
-    """The database holds data the demo did not create; synthetic rows must not mix."""
+class DemoError(RuntimeError):
+    """Base class for demo refusals."""
 
 
-def _refuse_to_mix(conn: sqlite3.Connection) -> None:
-    """Never add demo rows beside real recommendations or real prices.
+class DemoDatabaseError(DemoError):
+    """The database holds data the demo did not create."""
+
+
+class DemoDataError(DemoError):
+    """Real historical prices could not be fetched for every demo ticker."""
+
+
+def _refuse_to_mix(conn: sqlite3.Connection, benchmark: str) -> None:
+    """Never add demo rows beside real recommendations or foreign tickers.
 
     The recommendation check compares the whole evidence document, not a
-    substring: a real row that merely mentions the demo in a note must not be
-    mistaken for one of ours.
+    substring. Price rows for the demo's own tickers are expected: a repeated
+    run refreshes them from the real provider.
     """
     foreign_recommendations = conn.execute(
         "SELECT COUNT(*) FROM recommendations WHERE evidence IS NULL OR evidence <> ?",
         (DEMO_EVIDENCE,),
     ).fetchone()[0]
+    universe = [*DEMO_SYMBOLS, benchmark.upper()]
+    placeholders = ",".join("?" for _ in universe)
     foreign_prices = conn.execute(
-        "SELECT COUNT(*) FROM prices WHERE source IS NULL OR source <> 'synthetic'"
+        f"SELECT COUNT(*) FROM prices WHERE ticker NOT IN ({placeholders})", tuple(universe)
     ).fetchone()[0]
     if foreign_recommendations or foreign_prices:
         raise DemoDatabaseError(
             "This database holds data that did not come from the demo "
-            f"({foreign_recommendations} recommendation(s), {foreign_prices} price row(s)). "
+            f"({foreign_recommendations} recommendation(s), {foreign_prices} foreign price row(s)). "
             "Run the demo against its own database instead, for example:\n"
             "  python -m foollab --db data/demo.db demo"
         )
 
 
 def _clear_previous_demo(conn: sqlite3.Connection) -> None:
-    """Make the demo repeatable by removing only its own artifacts.
+    """Remove only the demo's own artifacts so repeated runs are stable.
 
     Foreign keys cascade from recommendations to features, labels, and
-    predictions. The demo also owns the run history of its database, which is
-    why both run tables are cleared here.
+    predictions. The demo owns the run history of its database; a row for a run
+    that is still in flight is preserved.
     """
     conn.execute("DELETE FROM recommendations WHERE evidence = ?", (DEMO_EVIDENCE,))
     conn.execute("DELETE FROM emails WHERE source = 'demo'")
-    conn.execute("DELETE FROM prices WHERE source = 'synthetic'")
+    placeholders = ",".join("?" for _ in DEMO_SYMBOLS)
+    conn.execute(f"DELETE FROM prices WHERE ticker IN ({placeholders})", tuple(DEMO_SYMBOLS))
     conn.execute("DELETE FROM runs")
-    # Never remove the row of a run that is in flight: when the demo is launched
-    # from the pipeline, its own "running" record must survive cleanup.
     conn.execute("DELETE FROM pipeline_runs WHERE status <> 'running'")
     conn.commit()
 
 
+def _fetch_real_prices(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    start: date,
+    end: date,
+) -> dict[str, int]:
+    """Fetch historical prices for every demo ticker or fail loudly."""
+    reports = ensure_many(conn, [*DEMO_SYMBOLS, settings.benchmark], start, end, settings)
+    failed = [f"{report.ticker}: {report.error}" for report in reports if report.error]
+    if failed:
+        raise DemoDataError(
+            "Could not fetch real historical prices for the demo; no synthetic fallback is used.\n"
+            + "\n".join(f"  {item}" for item in failed)
+        )
+
+    counts: dict[str, int] = {}
+    for ticker in [*DEMO_SYMBOLS, settings.benchmark.upper()]:
+        rows = conn.execute(
+            "SELECT source, COUNT(*) AS n FROM prices WHERE ticker = ? AND date >= ? AND date <= ?"
+            " GROUP BY source",
+            (ticker, start.isoformat(), end.isoformat()),
+        ).fetchall()
+        if not rows:
+            raise DemoDataError(f"no historical prices for {ticker}; no synthetic fallback is used")
+        sources = {row["source"] for row in rows}
+        if "synthetic" in sources:
+            raise DemoDataError(f"refusing synthetic prices for {ticker}")
+        counts[ticker] = sum(int(row["n"]) for row in rows)
+    return counts
+
+
 def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) -> dict:
-    _refuse_to_mix(conn)
+    """Seed fictional recommendations against real historical prices."""
+    _refuse_to_mix(conn, settings.benchmark)
     _clear_previous_demo(conn)
+
     rng = random.Random(2024)
     today = date.today()
     start = today - timedelta(days=1500)
@@ -106,38 +154,20 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
             )
         )
 
-    provider = SyntheticProvider()
+    # Real prices only, from the trusted provider itself: no FRED substitution,
+    # no CSV fallback, and never synthetic data. A failed ticker aborts below.
     price_start = start - timedelta(days=420)
-    price_end = today
-    for ticker, _ in DEMO_TICKERS + [("SPY", "S&P 500")]:
-        bars = provider.fetch_daily(ticker, price_start, price_end)
-        upsert_bars(conn, bars)
+    price_settings = replace(settings, price_source="yahoo")
+    price_counts = _fetch_real_prices(conn, price_settings, price_start, today)
 
     now = datetime.now(tz=UTC).isoformat(timespec="seconds")
     for ticker, company, action, rec_date, analyst, confidence in rows:
         conn.execute(
             "INSERT INTO recommendations(ticker, company, service, action, rec_date, analyst, confidence,"
             " evidence, status, created_at) VALUES(?,?,?,?,?,?,?,?, 'open', ?)",
-            (
-                ticker,
-                company,
-                "stock_advisor",
-                action,
-                rec_date,
-                analyst,
-                confidence,
-                DEMO_EVIDENCE,
-                now,
-            ),
+            (ticker, company, "stock_advisor", action, rec_date, analyst, confidence, DEMO_EVIDENCE, now),
         )
-    conn.commit()
 
-    # The demo's prices are synthetic, so the run must explicitly ask for them;
-    # a normal run would (correctly) refuse to label anything from them.
-    demo_settings = replace(settings, price_source="synthetic")
-    report = build_dataset(conn, demo_settings, allow_network=False)
-    # Recent pipeline runs and a couple of no-call emails, so the demo shows
-    # what a live installation looks like rather than an empty rail.
     for offset, step in enumerate(["sync", "parse", "prices", "news", "build", "rank"]):
         when = (datetime.now(tz=UTC) - timedelta(minutes=60 - offset * 7)).isoformat(timespec="seconds")
         conn.execute(
@@ -157,15 +187,25 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
                 now,
             ),
         )
+    conn.commit()
+
+    demo_settings = replace(settings, price_source="yahoo")
+    report = build_dataset(conn, demo_settings, allow_network=False)
+
+    models: dict[str, dict] = {}
+    for horizon in demo_settings.horizons:
+        result = train(conn, demo_settings, horizon)
+        models[str(horizon)] = {"ok": result.ok, "n": result.n, "reason": result.reason}
 
     frozen = rank(conn, demo_settings, horizon=demo_settings.default_horizon, limit=500)
 
     return {
+        "recommendations": len(rows),
+        "tickers": len(DEMO_SYMBOLS) + 1,
+        "prices": {"tickers": len(price_counts), "rows": sum(price_counts.values())},
+        "dataset": report.as_dict(),
+        "models": models,
         "open_calls": frozen["total_open"],
         "predictions": conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0],
-        "recommendations": len(rows),
-        "tickers": len(DEMO_TICKERS) + 1,
-        "dataset": report.as_dict(),
-        "models": "skipped: synthetic prices are never used for modeling",
-        "warning": "prices are synthetic; do not read these results as evidence about real recommendations",
+        "warning": "recommendations are fictional; every price is real historical market data",
     }

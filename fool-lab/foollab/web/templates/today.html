@@ -111,7 +111,7 @@
         <div class="button-row">
           <form method="post" action="/pipeline/run/demo">
             <button class="btn small" type="submit" {{ 'disabled' if pipeline.busy }}
-                    title="Replace the demo rows with a fresh synthetic dataset; no model is trained">Load demo</button>
+                    title="Fetch real historical prices for the demo tickers and rebuild the demo dataset">Load demo</button>
           </form>
           <form method="post" action="/pipeline/run/all">
             <button class="btn primary small" type="submit" {{ 'disabled' if pipeline.busy }}>Run weekly</button>

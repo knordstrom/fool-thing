@@ -115,10 +115,15 @@ def ensure_many(
     settings: Settings,
     *,
     allow_network: bool = True,
+    providers: list[Provider] | None = None,
 ) -> list[FetchReport]:
     reports = []
     for ticker in sorted({t.upper() for t in tickers if t}):
-        reports.append(ensure_history(conn, ticker, start, end, settings, allow_network=allow_network))
+        reports.append(
+            ensure_history(
+                conn, ticker, start, end, settings, allow_network=allow_network, providers=providers
+            )
+        )
     return reports
 
 

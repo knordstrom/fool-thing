@@ -18,17 +18,18 @@ def test_demo_is_a_pipeline_step(settings):
     assert ids[-1] == "demo"
 
 
-def test_demo_step_seeds_and_records_its_run(settings):
+def test_demo_step_seeds_and_records_its_run(settings, demo_prices):
     counts = run_step("demo", settings)
     assert counts["recommendations"] == 120
-    assert "synthetic" in counts["models"]
+    assert counts["prices"]["tickers"] == 13
+    assert isinstance(counts["models"], dict)
     with session(settings.db_path) as conn:
         rows = conn.execute("SELECT status, counts FROM pipeline_runs WHERE step = 'demo'").fetchall()
         assert rows and rows[-1]["status"] == "ok"
         assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 120
 
 
-def test_demo_step_survives_its_own_cleanup(settings):
+def test_demo_step_survives_its_own_cleanup(settings, demo_prices):
     run_step("demo", settings)
     run_step("demo", settings)
     with session(settings.db_path) as conn:
@@ -38,7 +39,7 @@ def test_demo_step_survives_its_own_cleanup(settings):
         assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 120
 
 
-def test_today_has_a_demo_button_and_it_runs(settings):
+def test_today_has_a_demo_button_and_it_runs(settings, demo_prices):
     client = TestClient(create_app(settings))
     page = client.get("/today").text
     assert 'action="/pipeline/run/demo"' in page
