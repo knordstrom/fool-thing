@@ -113,6 +113,7 @@ CSV columns: `date,ticker,action,company,service,analyst` (only the first three 
 
 ```bash
 python -m foollab sync        # IMAP -> emails -> parsed recommendations
+python -m foollab sync --since 2019-01-01   # backfill older recommendations
 python -m foollab reprocess   # re-run the parser after editing patterns
 python -m foollab prices      # price history + benchmark
 python -m foollab news        # headlines for open recommendations
@@ -123,6 +124,12 @@ python -m foollab rank --horizon 252
 ```
 
 Order matters: `prices` before `build`, `build` before `train`, `train` before `rank`.
+
+`sync` reads the mailbox read-only and skips messages already stored. By default it pulls the newest
+`--limit` matches; `--since YYYY-MM-DD` narrows the IMAP search to that date and fetches the whole
+window, which is how an older stretch of recommendations is backfilled. The same control is on the
+Pipeline screen under **Backfill older mail**: pick a past date and the sync runs in the background
+like any other step.
 
 ## How the numbers are kept honest
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 from . import __version__
@@ -46,9 +47,19 @@ def cmd_init(args, settings: Settings) -> int:
     return 0
 
 
+def _iso_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected YYYY-MM-DD") from exc
+
+
 def cmd_sync(args, settings: Settings) -> int:
+    if args.since is not None and args.since > date.today():
+        print("sync: --since cannot be in the future", file=sys.stderr)
+        return 2
     with session(settings.db_path) as conn:
-        stats = sync_imap(conn, settings, limit=args.limit)
+        stats = sync_imap(conn, settings, limit=args.limit, since=args.since)
     _print_json(stats)
     return 0
 
@@ -201,7 +212,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("weekly", help="sync, rebuild, retrain, and re-score").set_defaults(func=cmd_weekly)
 
     p = sub.add_parser("sync", help="pull new mail over IMAP")
-    p.add_argument("--limit", type=int, default=2000)
+    p.add_argument("--limit", type=int, default=2000, help="newest messages to fetch when no --since is given")
+    p.add_argument(
+        "--since",
+        type=_iso_date,
+        metavar="YYYY-MM-DD",
+        help="fetch every matching message on or after this date (backfills older recommendations)",
+    )
     p.set_defaults(func=cmd_sync)
 
     p = sub.add_parser("ingest", help="import an mbox or CSV file")

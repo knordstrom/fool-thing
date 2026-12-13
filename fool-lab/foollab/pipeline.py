@@ -52,8 +52,11 @@ def _now() -> str:
     return datetime.now(tz=UTC).isoformat(timespec="seconds")
 
 
-def run_step(step: str, settings: Settings) -> dict:
-    """Execute one step synchronously and record it. Returns its counts."""
+def run_step(step: str, settings: Settings, *, since: date | None = None) -> dict:
+    """Execute one step synchronously and record it. Returns its counts.
+
+    `since` only applies to the sync step: it backfills mail from that date.
+    """
     if step not in [*STEP_IDS, "all"]:
         raise ValueError(f"unknown step {step!r}")
 
@@ -64,13 +67,13 @@ def run_step(step: str, settings: Settings) -> dict:
         _ACTIVE = step
 
     try:
-        return _recorded(step, settings)
+        return _recorded(step, settings, since)
     finally:
         with _LOCK:
             _ACTIVE = None
 
 
-def _recorded(step: str, settings: Settings) -> dict:
+def _recorded(step: str, settings: Settings, since: date | None = None) -> dict:
     """Run one step inside its own pipeline_runs row."""
     with session(settings.db_path) as conn:
         cursor = conn.execute(
@@ -80,7 +83,7 @@ def _recorded(step: str, settings: Settings) -> dict:
         run_id = int(cursor.lastrowid)
         conn.commit()
     try:
-        counts = _dispatch(step, settings)
+        counts = _dispatch(step, settings, since)
     except Exception as exc:  # recorded, then re-raised to the caller
         _finish(settings, run_id, "failed", {}, str(exc)[:500])
         raise
@@ -97,7 +100,7 @@ def _finish(settings: Settings, run_id: int, status: str, counts: dict, error: s
         conn.commit()
 
 
-def _dispatch(step: str, settings: Settings) -> dict:
+def _dispatch(step: str, settings: Settings, since: date | None = None) -> dict:
     if step == "all":
         results: dict[str, dict] = {}
         for inner in SAFE_SEQUENCE:
@@ -110,7 +113,7 @@ def _dispatch(step: str, settings: Settings) -> dict:
         return results
     if step == "sync":
         with session(settings.db_path) as conn:
-            return sync_imap(conn, settings, limit=2000)
+            return sync_imap(conn, settings, limit=2000, since=since)
     if step == "parse":
         with session(settings.db_path) as conn:
             return reprocess(conn, only_unparsed=False)
@@ -178,16 +181,18 @@ def run_all(settings: Settings) -> dict:
     return run_step("all", settings)
 
 
-def start_step(step: str, settings: Settings) -> threading.Thread:
+def start_step(step: str, settings: Settings, *, since: date | None = None) -> threading.Thread:
     """Run a step in a daemon thread; the caller returns immediately."""
-    thread = threading.Thread(target=_run_safely, args=(step, settings), daemon=True, name=f"pipeline-{step}")
+    thread = threading.Thread(
+        target=_run_safely, args=(step, settings, since), daemon=True, name=f"pipeline-{step}"
+    )
     thread.start()
     return thread
 
 
-def _run_safely(step: str, settings: Settings) -> None:
+def _run_safely(step: str, settings: Settings, since: date | None = None) -> None:
     try:
-        run_step(step, settings)
+        run_step(step, settings, since=since)
     except PipelineBusy:
         pass
     except Exception:
