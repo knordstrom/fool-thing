@@ -11,31 +11,57 @@ This bundle declares five agent presets. It mounts no runtime code of its own.
 | Preset | What it is |
 |---|---|
 | **Loop engineering** | The Lead. Plans, delegates to the four roles, verifies, commits nothing itself, and stops after every review verdict. |
-| **Loop planner** | Read-only investigator. Returns goal, success criteria, files, steps, tests, risks, commit subject. |
-| **Loop coder** | Implements the approved plan, writes and runs tests, never commits. |
-| **Loop committer** | Stages explicit paths and creates one commit per round; never pushes. |
-| **Loop reviewer** | Judges the commit against the success criteria; never fixes it. |
+| **Loop planner** | Read-only investigator. Returns numbered atoms, each with files, tests, and one commit subject. |
+| **Loop coder** | Implements exactly one atom, writes and runs its tests, never commits. |
+| **Loop committer** | Applies the atomicity tests, runs the atom's tests, creates exactly one commit; never pushes. |
+| **Loop reviewer** | Judges the commit (and pull request) for intent, message match, greenness, revertability; never fixes it. |
 
 The four role presets exist so you can also open a session directly as one role — a planning session before you have a branch, or a review session on someone else's commit.
+
+## Atomic commits and pull requests
+
+The loop now treats atomicity as a gate, not a preference. A **commit is one atom**: one intent, one
+reason to exist, one clean revert. The Lead, committer, and reviewer all apply the same four tests:
+
+| Test | Question | Fails when |
+|---|---|---|
+| Single intent | Can you describe it in one sentence with no "and"? | the diff serves two outcomes |
+| Independent revert | Does reverting this commit alone leave a working tree? | it depends on or undoes another commit |
+| Green at the commit | Do this atom's tests pass *at this commit*? | only the tip is green |
+| Message matches diff | Does the diff contain only what the subject says? | a drive-by rename, reformat, or dependency bump slipped in |
+
+Consequences:
+
+- **One round, one atom.** If planning reveals several atoms, the loop runs one atom per round and gates
+  each. The round never accumulates a mixed diff; the coder is sent back rather than the committer being
+  asked to split behavior across commits.
+- **Mechanical work is its own atom.** Renames, moves, formatting, and regenerated files land before or
+  after the behavior atom, never inside it.
+- **Tests ship with the behavior.** A separate "fix the tests" commit is rejected at plan time.
+- **Pull requests are atoms too.** One PR per atom, or a short stack of atoms sharing one outcome. The
+  title is the atom's intent rather than the round's, the body lists exactly the commits present, and the
+  PR stays a draft while checks are red. More than roughly six files or 300 changed lines is two PRs.
+- **Nothing is pushed before review.** The Lead pushes and opens the PR only after an APPROVE and only
+  when you ask for that action in that round.
 
 ## Use it
 
 1. Start a new session and choose **Loop engineering** as its preset.
 2. Open the repository you want to change, and state the change plus what "done" means.
 3. The Lead spawns `planner`, `coder`, `committer`, and `reviewer` as named subagents, one round at a time, and keeps them for later rounds.
-4. Each round ends at the gate: what changed, the commit hash, the checks, the verdict, and the proposed next round. Nothing starts again until you approve.
+4. Each round ends at the gate: which atom, its commits (one line each), the PR link if one was opened, the checks, the verdict, and the next atom. Nothing starts again until you approve.
 
 The loop is sequential and gated by design. Roles are differentiated by their preset prompts and by what the Lead tells them; a subagent inherits the Lead's tool set, so the planner and reviewer are told to stay read-only rather than being technically confined. Treat that as policy, not a sandbox.
 
 ## What it deliberately does not do
 
-- **No pushing.** Commits stay local unless you ask for a push in that round.
+- **No pushing by default.** Commits stay local unless you ask for a push or a pull request in that round.
 - **No history rewriting.** No force-push, no amend outside the round's own commit, no tags.
 - **No parallel writers.** One round touches one scope; the Lead runs the four phases in order.
 - **No automatic gate.** The loop stops after every review verdict. If you want it to iterate until green, say so per session and give a round cap.
 
 ## Notes
 
-- The commit policy is conventional commits with explicit path staging, and the Lead refuses to commit a red tree.
+- The commit policy is conventional commits with explicit path staging, one intent per commit, and tests run before the commit rather than after it.
 - Team mode (shared task board) is a separate DSH setting. When it is on, the Lead can also track the four role tasks durably with the `team_task_*` tools; the loop works without it.
 - Removing the bundle removes the five presets. Sessions already open keep the composition they started with.

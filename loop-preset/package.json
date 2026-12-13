@@ -1,9 +1,9 @@
 {
   "name": "@local/dsh-loop-preset",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "Loop engineering presets: a gated plan, code, commit, review loop with four role agents.",
+  "description": "Loop engineering presets: a gated plan, code, commit, review loop with atomic commits and pull requests.",
   "exports": {
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
