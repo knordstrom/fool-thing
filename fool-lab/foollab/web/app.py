@@ -49,8 +49,10 @@ SYMBOL_RE = re.compile(r"^[A-Z](?:[A-Z0-9.\-]{0,8}[A-Z0-9])?$")
 _CONTEXT_PATTERNS = (
     r"\${symbol}\b",
     r"\b(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*{symbol}\b",
-    r"\(\s*{symbol}\s*\)",
-    r"\bticker(?:\s+symbol)?\s*[:=]?\s*{symbol}\b",
+    r"\b[Tt]icker(?:\s+symbol)?\s*[:=]?\s*{symbol}\b",
+    # A parenthetical ticker needs a company name before it: "Agilent (A)" is a
+    # ticker mention, "option (A)" is a list label.
+    r"[A-Z][A-Za-z0-9&.'\-]*\s*\(\s*{symbol}\s*\)",
 )
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 TEMPLATES.env.globals.update(app_name=APP_NAME, version=__version__)
@@ -270,7 +272,7 @@ def _mention_pattern(symbol: str) -> re.Pattern[str]:
     """
     escaped = re.escape(symbol)
     if len(symbol) <= 2:
-        return re.compile("|".join(pattern.format(symbol=escaped) for pattern in _CONTEXT_PATTERNS))
+        return re.compile("|".join(pattern.replace("{symbol}", escaped) for pattern in _CONTEXT_PATTERNS))
     return re.compile(rf"\b{escaped}\b")
 
 
