@@ -62,6 +62,15 @@ def run_step(step: str, settings: Settings) -> dict:
             raise PipelineBusy(f"{_ACTIVE} is already running")
         _ACTIVE = step
 
+    try:
+        return _recorded(step, settings)
+    finally:
+        with _LOCK:
+            _ACTIVE = None
+
+
+def _recorded(step: str, settings: Settings) -> dict:
+    """Run one step inside its own pipeline_runs row."""
     with session(settings.db_path) as conn:
         cursor = conn.execute(
             "INSERT INTO pipeline_runs(step, started_at, status) VALUES(?,?, 'running')",
@@ -69,19 +78,12 @@ def run_step(step: str, settings: Settings) -> dict:
         )
         run_id = int(cursor.lastrowid)
         conn.commit()
-
     try:
         counts = _dispatch(step, settings)
-        status, error = "ok", None
     except Exception as exc:  # recorded, then re-raised to the caller
-        counts, status, error = {}, "failed", str(exc)[:500]
-        _finish(settings, run_id, status, counts, error)
-        with _LOCK:
-            _ACTIVE = None
+        _finish(settings, run_id, "failed", {}, str(exc)[:500])
         raise
-    _finish(settings, run_id, status, counts, error)
-    with _LOCK:
-        _ACTIVE = None
+    _finish(settings, run_id, "ok", counts, None)
     return counts
 
 
@@ -103,7 +105,7 @@ def _dispatch(step: str, settings: Settings) -> dict:
             if inner == "sync" and not settings.imap_configured:
                 results[inner] = {"skipped": "IMAP is not configured"}
                 continue
-            results[inner] = _dispatch(inner, settings)
+            results[inner] = _recorded(inner, settings)
         return results
     if step == "sync":
         with session(settings.db_path) as conn:

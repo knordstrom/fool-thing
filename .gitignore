@@ -11,3 +11,8 @@ fool-lab/data/*.db-shm
 fool-lab/data/raw/
 fool-lab/data/uploads/
 fool-lab/data/prices/
+fool-lab/coverage.xml
+.coverage
+fool-lab/.coverage
+coverage.xml
+htmlcov/

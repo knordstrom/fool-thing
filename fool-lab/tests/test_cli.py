@@ -1,0 +1,73 @@
+"""The CLI, exercised end to end on synthetic data (no network)."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pytest
+
+from foollab.cli import main
+from foollab.db import session
+
+TICKERS = ["AAPL", "MSFT", "NVDA", "SHOP"]
+
+
+def seed_csv(path) -> None:
+    rows = ["date,ticker,action,company,service,analyst"]
+    start = date(2021, 1, 4)
+    for index in range(70):
+        rec_date = start + timedelta(days=index * 18)
+        rows.append(f"{rec_date.isoformat()},{TICKERS[index % 4]},buy,X,stock_advisor,Ron Gross")
+    recent = date.today() - timedelta(days=10)
+    rows.append(f"{recent.isoformat()},AAPL,buy,Apple,stock_advisor,Ron Gross")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+@pytest.fixture
+def cli_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("FOOL_LAB_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("FOOL_LAB_PRICE_SOURCE", "synthetic")
+    monkeypatch.setenv("FOOL_LAB_MIN_LABELS_FOR_MODEL", "20")
+    csv_path = tmp_path / "calls.csv"
+    seed_csv(csv_path)
+    return tmp_path, csv_path
+
+
+def test_version_and_init(cli_env, capsys):
+    assert main(["version"]) == 0
+    assert "0.1.0" in capsys.readouterr().out
+    assert main(["init"]) == 0
+    assert "database ready" in capsys.readouterr().out
+
+
+def test_full_cli_pipeline(cli_env, capsys):
+    tmp_path, csv_path = cli_env
+    db = tmp_path / "cli.db"
+
+    assert main(["--db", str(db), "ingest", str(csv_path)]) == 0
+    assert "created" in capsys.readouterr().out
+
+    # The fixture sets FOOL_LAB_PRICE_SOURCE=synthetic, so these stay offline
+    # without the --offline flag (which would force CSV-only and find no prices).
+    assert main(["--db", str(db), "prices"]) == 0
+    assert main(["--db", str(db), "build"]) == 0
+    assert main(["--db", str(db), "analyze", "--horizon", "252"]) == 0
+    assert "verdict" in capsys.readouterr().out
+    assert main(["--db", str(db), "train", "--horizon", "252"]) == 0
+    assert main(["--db", str(db), "rank", "--horizon", "252"]) == 0
+    assert "probability" in capsys.readouterr().out
+
+    assert main(["--db", str(db), "reprocess"]) == 0
+    with session(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] > 0
+
+
+def test_ingest_rejects_a_missing_file(cli_env, capsys):
+    tmp_path, _ = cli_env
+    assert main(["--db", str(tmp_path / "x.db"), "ingest", str(tmp_path / "nope.csv")]) == 2
+    assert "no such file" in capsys.readouterr().err
+
+
+def test_unknown_command_is_a_usage_error(cli_env):
+    with pytest.raises(SystemExit):
+        main(["nonsense"])

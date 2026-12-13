@@ -1,5 +1,8 @@
 # fool-thing
 
+[![CI](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fbadges%2Fcoverage-main.json)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
+
 Research tooling for Motley Fool recommendations — and the agent presets used to build it.
 
 ## Contents
@@ -36,8 +39,14 @@ Full documentation, including the data-quality rules and known gaps, is in
 [`fool-lab/README.md`](fool-lab/README.md). Run the suite with:
 
 ```bash
-cd fool-lab && ../.venv/bin/python -m pytest -q
+cd fool-lab
+../.venv/bin/pip install -r requirements-dev.txt
+../.venv/bin/python -m pytest -q --cov=foollab --cov-branch --cov-report=term-missing
 ```
+
+CI runs the same suite on Python 3.11 and 3.12 for every push and pull request, lints with `ruff`, and
+enforces a coverage floor of 75%. `--cov-branch` means the percentages cover branch targets, not only
+lines.
 
 ## Nothing here is investment advice
 

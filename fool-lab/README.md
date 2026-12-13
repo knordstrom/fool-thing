@@ -1,5 +1,8 @@
 # Fool Lab
 
+[![CI](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fbadges%2Fcoverage-main.json)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
+
 A local research tool for Motley Fool recommendations. It reads the recommendations out of your
 own mailbox, attaches what the market did afterwards, and asks one question honestly:
 
@@ -191,3 +194,25 @@ These are deliberate, documented limits rather than mysteries:
 - Calibration curve and a held-out report in the UI.
 - Portfolio construction with correlation-aware sizing instead of independent caps.
 - A "shadow book" that tracks hypothetical positions against your actual decisions.
+
+## Testing and CI
+
+```bash
+../.venv/bin/pip install -r requirements-dev.txt
+../.venv/bin/python -m pytest -q --cov=foollab --cov-branch --cov-report=term-missing
+```
+
+`.github/workflows/ci.yml` runs `ruff` and the suite on Python 3.11 and 3.12 for every push and pull
+request, fails below **75%** coverage, and uploads `coverage.xml`. The badge numbers include branch
+coverage (`--cov-branch`), not just executed lines.
+
+**Coverage by branch.** On a successful push, a second job reads `coverage.xml` and writes
+`coverage-<branch>.json` to the `badges` branch; `main` also updates `coverage-main.json`, which is what
+the badge above reads. Any branch gets its own badge:
+
+```
+https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fbadges%2Fcoverage-<branch>.json
+```
+
+Slashes in branch names become dashes (`feature/ui` → `coverage-feature-ui.json`). The JSON is the
+shields.io endpoint schema, so the badge needs no third-party coverage service or token.
