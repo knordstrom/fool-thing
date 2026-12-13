@@ -1,7 +1,7 @@
 # Fool Lab
 
 [![CI](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
-[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fbadges%2Fcoverage-main.json)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fmain%2Fdocs%2Fbadges%2Fcoverage-main.json)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
 
 A local research tool for Motley Fool recommendations. It reads the recommendations out of your
 own mailbox, attaches what the market did afterwards, and asks one question honestly:
@@ -210,13 +210,15 @@ and uploads `coverage.xml`. The badge numbers include branch coverage (`--cov-br
 executed lines. Edge cases are part of the contract: every behavior is expected to ship a failure or
 boundary test alongside its happy path, not only line coverage.
 
-**Coverage by branch.** On a successful push, a second job reads `coverage.xml` and writes
-`coverage-<branch>.json` to the `badges` branch; `main` also updates `coverage-main.json`, which is what
-the badge above reads. Any branch gets its own badge:
+**Coverage by branch.** On a successful push, a second job reads `coverage.xml` and commits
+`coverage-<branch>.json` under `docs/badges/` on the same branch; `main` also updates
+`docs/badges/coverage-main.json`, which is what the badge above reads. Any branch gets its own badge:
 
 ```
-https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fbadges%2Fcoverage-<branch>.json
+https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fmain%2Fdocs%2Fbadges%2Fcoverage-<branch>.json
 ```
 
 Slashes in branch names become dashes (`feature/ui` → `coverage-feature-ui.json`). The JSON is the
-shields.io endpoint schema, so the badge needs no third-party coverage service or token.
+shields.io endpoint schema, so the badge needs no third-party coverage service or token. Pushes that
+touch only `docs/badges/**` are ignored by the workflow, so the bot's badge commit does not retrigger
+CI.

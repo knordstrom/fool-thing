@@ -1,7 +1,7 @@
 # fool-thing
 
 [![CI](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
-[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fbadges%2Fcoverage-main.json)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fmain%2Fdocs%2Fbadges%2Fcoverage-main.json)](https://github.com/knordstrom/fool-thing/actions/workflows/ci.yml)
 
 Research tooling for Motley Fool recommendations — and the agent presets used to build it.
 
