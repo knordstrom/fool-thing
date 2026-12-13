@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif" role="img" aria-label="Today wireframe: freshness strip, decision queue, pipeline rail">
+<rect width="1200" height="780" fill="#f7f8fa"/>
+<rect x="0" y="0" width="1200" height="56" rx="0" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="28" y="35" font-size="16" fill="#16181d" font-weight="700" text-anchor="start" opacity="1.0">Fool Lab</text>
+<text x="160" y="35" font-size="13" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Today</text>
+<text x="220.0" y="35" font-size="13" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Outcomes</text>
+<text x="302.8" y="35" font-size="13" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Model</text>
+<text x="362.8" y="35" font-size="13" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Pipeline</text>
+<text x="445.6" y="35" font-size="13" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Data</text>
+<text x="1172" y="35" font-size="12" fill="#626b7a" font-weight="400" text-anchor="end" opacity="1.0">v0.1 · local</text>
+<text x="28" y="96" font-size="24" fill="#16181d" font-weight="700" text-anchor="start" opacity="1.0">Today</text>
+<text x="28" y="120" font-size="13" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Open calls, ranked. Every score carries its caveat.</text>
+<rect x="28" y="136" width="208.79999999999998" height="26" rx="13" fill="#eef4ff" stroke="#c7d7fe" opacity="1.0"/>
+<text x="40" y="153" font-size="12" fill="#2563eb" font-weight="400" text-anchor="start" opacity="1.0">3 new emails since last sync</text>
+<rect x="244" y="136" width="149.39999999999998" height="26" rx="13" fill="#fff7ed" stroke="#fed7aa" opacity="1.0"/>
+<text x="256" y="153" font-size="12" fill="#b45309" font-weight="400" text-anchor="start" opacity="1.0">prices 2 days stale</text>
+<rect x="401" y="136" width="189.0" height="26" rx="13" fill="#fff7ed" stroke="#fed7aa" opacity="1.0"/>
+<text x="413" y="153" font-size="12" fill="#b45309" font-weight="400" text-anchor="start" opacity="1.0">model trained 41 days ago</text>
+<rect x="28" y="184" width="828" height="470" rx="10" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="48" y="216" font-size="15" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">Decision queue</text>
+<text x="48" y="236" font-size="12" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">9 open calls · sorted by model score</text>
+<text x="48" y="268" font-size="11" fill="#626b7a" font-weight="600" text-anchor="start" opacity="1.0">Ticker</text>
+<text x="170" y="268" font-size="11" fill="#626b7a" font-weight="600" text-anchor="start" opacity="1.0">Call</text>
+<text x="300" y="268" font-size="11" fill="#626b7a" font-weight="600" text-anchor="start" opacity="1.0">Score</text>
+<text x="400" y="268" font-size="11" fill="#626b7a" font-weight="600" text-anchor="start" opacity="1.0">Band alpha</text>
+<text x="600" y="268" font-size="11" fill="#626b7a" font-weight="600" text-anchor="start" opacity="1.0">Size</text>
+<text x="700" y="268" font-size="11" fill="#626b7a" font-weight="600" text-anchor="start" opacity="1.0"></text>
+<line x1="44" y1="278" x2="840" y2="278" stroke="#e3e6ec" stroke-width="1"/>
+<rect x="44" y="284" width="796" height="56" rx="8" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="58" y="304" font-size="14" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">AAPL</text>
+<text x="58" y="324" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Apple</text>
+<text x="170" y="304" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">buy · 2026-12-02</text>
+<circle cx="312" cy="302" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="326" y="306" font-size="13" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">0.62</text>
+<text x="400" y="306" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">0.61 ± 0.14 (n=38)</text>
+<text x="600" y="306" font-size="12" fill="#0f7b4f" font-weight="400" text-anchor="start" opacity="1.0">3.0%</text>
+<rect x="700" y="292" width="120" height="28" rx="6" fill="#eef4ff" stroke="#c7d7fe" opacity="1.0"/>
+<text x="760" y="310" font-size="11" fill="#2563eb" font-weight="400" text-anchor="middle" opacity="1.0">Log decision</text>
+<rect x="44" y="352" width="796" height="56" rx="8" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="58" y="372" font-size="14" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">NET</text>
+<text x="58" y="392" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Cloudflare</text>
+<text x="170" y="372" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">buy · 2026-11-18</text>
+<circle cx="312" cy="370" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="326" y="374" font-size="13" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">0.58</text>
+<text x="400" y="374" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">0.31 ± 0.22 (n=21)</text>
+<text x="600" y="374" font-size="12" fill="#0f7b4f" font-weight="400" text-anchor="start" opacity="1.0">2.0%</text>
+<rect x="700" y="360" width="120" height="28" rx="6" fill="#eef4ff" stroke="#c7d7fe" opacity="1.0"/>
+<text x="760" y="378" font-size="11" fill="#2563eb" font-weight="400" text-anchor="middle" opacity="1.0">Log decision</text>
+<rect x="44" y="420" width="796" height="56" rx="8" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="58" y="440" font-size="14" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">MELI</text>
+<text x="58" y="460" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">MercadoLibre</text>
+<text x="170" y="440" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">add · 2026-11-04</text>
+<circle cx="312" cy="438" r="4" fill="#626b7a" stroke="none" opacity="1.0"/>
+<text x="326" y="442" font-size="13" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">0.51</text>
+<text x="400" y="442" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">0.09 ± 0.31 (n=12)</text>
+<text x="600" y="442" font-size="12" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">—</text>
+<rect x="700" y="428" width="120" height="28" rx="6" fill="#eef4ff" stroke="#c7d7fe" opacity="1.0"/>
+<text x="760" y="446" font-size="11" fill="#2563eb" font-weight="400" text-anchor="middle" opacity="1.0">Log decision</text>
+<rect x="44" y="488" width="796" height="56" rx="8" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="58" y="508" font-size="14" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">COST</text>
+<text x="58" y="528" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Costco</text>
+<text x="170" y="508" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">buy · 2026-10-27</text>
+<circle cx="312" cy="506" r="4" fill="#b45309" stroke="none" opacity="1.0"/>
+<text x="326" y="510" font-size="13" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">0.47</text>
+<text x="400" y="510" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">0.04 ± 0.18 (n=27)</text>
+<text x="600" y="510" font-size="12" fill="#b45309" font-weight="400" text-anchor="start" opacity="1.0">—</text>
+<rect x="700" y="496" width="120" height="28" rx="6" fill="#eef4ff" stroke="#c7d7fe" opacity="1.0"/>
+<text x="760" y="514" font-size="11" fill="#2563eb" font-weight="400" text-anchor="middle" opacity="1.0">Log decision</text>
+<rect x="44" y="556" width="796" height="56" rx="8" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="58" y="576" font-size="14" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">SHOP</text>
+<text x="58" y="596" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Shopify</text>
+<text x="170" y="576" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">buy · 2026-10-15</text>
+<circle cx="312" cy="574" r="4" fill="#626b7a" stroke="none" opacity="1.0"/>
+<text x="326" y="578" font-size="13" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">0.44</text>
+<text x="400" y="578" font-size="12" fill="#16181d" font-weight="400" text-anchor="start" opacity="1.0">unavailable</text>
+<text x="600" y="578" font-size="12" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">—</text>
+<rect x="700" y="564" width="120" height="28" rx="6" fill="#eef4ff" stroke="#c7d7fe" opacity="1.0"/>
+<text x="760" y="582" font-size="11" fill="#2563eb" font-weight="400" text-anchor="middle" opacity="1.0">Log decision</text>
+<text x="48" y="630" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">Score is directional, not a calibrated probability. Sizes are withheld when the calibration gap is large.</text>
+<rect x="880" y="184" width="292" height="300" rx="10" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="900" y="216" font-size="15" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">Pipeline</text>
+<circle cx="906" cy="238" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="920" y="242" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Sync</text>
+<text x="920" y="257" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">3 new · 2s ago</text>
+<circle cx="906" cy="267" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="920" y="271" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Parse</text>
+<text x="920" y="286" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">3 emails · 1 no call</text>
+<circle cx="906" cy="296" r="4" fill="#b45309" stroke="none" opacity="1.0"/>
+<text x="920" y="300" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Prices</text>
+<text x="920" y="315" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">12 tickers stale</text>
+<circle cx="906" cy="325" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="920" y="329" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">News</text>
+<text x="920" y="344" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">412 headlines</text>
+<circle cx="906" cy="354" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="920" y="358" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Build</text>
+<text x="920" y="373" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">120 recs · 101 labelled</text>
+<circle cx="906" cy="383" r="4" fill="#b45309" stroke="none" opacity="1.0"/>
+<text x="920" y="387" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Train</text>
+<text x="920" y="402" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">last run 41d ago</text>
+<circle cx="906" cy="412" r="4" fill="#0f7b4f" stroke="none" opacity="1.0"/>
+<text x="920" y="416" font-size="12" fill="#16181d" font-weight="600" text-anchor="start" opacity="1.0">Rank</text>
+<text x="920" y="431" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">19 open scored</text>
+<rect x="900" y="448" width="252" height="28" rx="6" fill="#2563eb" stroke="#2563eb" opacity="1.0"/>
+<text x="1026" y="466" font-size="12" fill="#ffffff" font-weight="400" text-anchor="middle" opacity="1.0">Run pipeline</text>
+<rect x="880" y="500" width="292" height="156" rx="10" fill="#ffffff" stroke="#e3e6ec" opacity="1.0"/>
+<text x="900" y="532" font-size="15" fill="#16181d" font-weight="650" text-anchor="start" opacity="1.0">This month</text>
+<text x="900" y="556" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">emails</text>
+<rect x="960" y="547" width="120" height="10" rx="5" fill="#eef1f6" stroke="#eef1f6" opacity="1.0"/>
+<rect x="960" y="547" width="119.0" height="10" rx="5" fill="#2563eb" stroke="none" opacity="1.0"/>
+<text x="1140" y="556" font-size="11" fill="#626b7a" font-weight="400" text-anchor="end" opacity="1.0">14</text>
+<text x="900" y="578" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">calls</text>
+<rect x="960" y="569" width="120" height="10" rx="5" fill="#eef1f6" stroke="#eef1f6" opacity="1.0"/>
+<rect x="960" y="569" width="93.5" height="10" rx="5" fill="#2563eb" stroke="none" opacity="1.0"/>
+<text x="1140" y="578" font-size="11" fill="#626b7a" font-weight="400" text-anchor="end" opacity="1.0">11</text>
+<text x="900" y="600" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">priced</text>
+<rect x="960" y="591" width="120" height="10" rx="5" fill="#eef1f6" stroke="#eef1f6" opacity="1.0"/>
+<rect x="960" y="591" width="76.5" height="10" rx="5" fill="#2563eb" stroke="none" opacity="1.0"/>
+<text x="1140" y="600" font-size="11" fill="#626b7a" font-weight="400" text-anchor="end" opacity="1.0">9</text>
+<text x="900" y="622" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">labelled</text>
+<rect x="960" y="613" width="120" height="10" rx="5" fill="#eef1f6" stroke="#eef1f6" opacity="1.0"/>
+<rect x="960" y="613" width="34.0" height="10" rx="5" fill="#2563eb" stroke="none" opacity="1.0"/>
+<text x="1140" y="622" font-size="11" fill="#626b7a" font-weight="400" text-anchor="end" opacity="1.0">4</text>
+<text x="900" y="644" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">trainable</text>
+<rect x="960" y="635" width="120" height="10" rx="5" fill="#eef1f6" stroke="#eef1f6" opacity="1.0"/>
+<rect x="960" y="635" width="2" height="10" rx="5" fill="#e3e6ec" stroke="none" opacity="1.0"/>
+<text x="1140" y="644" font-size="11" fill="#626b7a" font-weight="400" text-anchor="end" opacity="1.0">0</text>
+<text x="880" y="700" font-size="11" fill="#626b7a" font-weight="400" text-anchor="start" opacity="1.0">No model yet? The funnel shows what is missing.</text>
+</svg>
