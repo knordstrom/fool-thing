@@ -35,9 +35,54 @@ DEMO_TICKERS = [
     ("TSLA", "Tesla"),
 ]
 DEMO_ANALYSTS = ["David Gardner", "Tom Gardner", "Ron Gross", "Brian Feroldi", "Emily Flippen", "Jason Moser"]
+DEMO_EVIDENCE = '[{"kind": "source", "detail": "synthetic demo row"}]'
+
+
+class DemoDatabaseError(RuntimeError):
+    """The database holds data the demo did not create; synthetic rows must not mix."""
+
+
+def _refuse_to_mix(conn: sqlite3.Connection) -> None:
+    """Never add demo rows beside real recommendations or real prices.
+
+    The recommendation check compares the whole evidence document, not a
+    substring: a real row that merely mentions the demo in a note must not be
+    mistaken for one of ours.
+    """
+    foreign_recommendations = conn.execute(
+        "SELECT COUNT(*) FROM recommendations WHERE evidence IS NULL OR evidence <> ?",
+        (DEMO_EVIDENCE,),
+    ).fetchone()[0]
+    foreign_prices = conn.execute(
+        "SELECT COUNT(*) FROM prices WHERE source IS NULL OR source <> 'synthetic'"
+    ).fetchone()[0]
+    if foreign_recommendations or foreign_prices:
+        raise DemoDatabaseError(
+            "This database holds data that did not come from the demo "
+            f"({foreign_recommendations} recommendation(s), {foreign_prices} price row(s)). "
+            "Run the demo against its own database instead, for example:\n"
+            "  python -m foollab --db data/demo.db demo"
+        )
+
+
+def _clear_previous_demo(conn: sqlite3.Connection) -> None:
+    """Make the demo repeatable by removing only its own artifacts.
+
+    Foreign keys cascade from recommendations to features, labels, and
+    predictions. The demo also owns the run history of its database, which is
+    why both run tables are cleared here.
+    """
+    conn.execute("DELETE FROM recommendations WHERE evidence = ?", (DEMO_EVIDENCE,))
+    conn.execute("DELETE FROM emails WHERE source = 'demo'")
+    conn.execute("DELETE FROM prices WHERE source = 'synthetic'")
+    conn.execute("DELETE FROM runs")
+    conn.execute("DELETE FROM pipeline_runs")
+    conn.commit()
 
 
 def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) -> dict:
+    _refuse_to_mix(conn)
+    _clear_previous_demo(conn)
     rng = random.Random(2024)
     today = date.today()
     start = today - timedelta(days=1500)
@@ -80,7 +125,7 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
                 rec_date,
                 analyst,
                 confidence,
-                '[{"kind": "source", "detail": "synthetic demo row"}]',
+                DEMO_EVIDENCE,
                 now,
             ),
         )

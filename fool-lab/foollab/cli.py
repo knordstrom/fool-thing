@@ -178,10 +178,14 @@ def cmd_version(args, settings: Settings) -> int:
 
 def cmd_demo(args, settings: Settings) -> int:
     """Load a synthetic dataset so the UI is explorable without mail or network."""
-    from .demo import load_demo
+    from .demo import DemoDatabaseError, load_demo
 
-    with session(settings.db_path) as conn:
-        stats = load_demo(conn, settings)
+    try:
+        with session(settings.db_path) as conn:
+            stats = load_demo(conn, settings)
+    except DemoDatabaseError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     _print_json(stats)
     return 0
 

@@ -243,3 +243,68 @@ def test_demo_loads_a_small_synthetic_dataset(conn, settings):
     assert stats["recommendations"] == 20
     assert stats["dataset"]["with_features"] > 0
     assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 20
+
+
+def _demo_counts(conn) -> dict:
+    return {
+        table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        for table in ("recommendations", "emails", "prices", "features", "labels", "predictions", "runs", "pipeline_runs")
+    }
+
+
+def test_demo_is_repeatable_and_does_not_duplicate(conn, settings):
+    first = load_demo(conn, settings, count=15)
+    snapshot = _demo_counts(conn)
+    second = load_demo(conn, settings, count=15)
+    assert first["recommendations"] == second["recommendations"] == 15
+    assert _demo_counts(conn) == snapshot
+    assert conn.execute("SELECT COUNT(*) FROM emails WHERE source = 'demo'").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 13
+
+
+def test_demo_does_not_confuse_a_real_row_mentioning_the_demo(conn, settings):
+    from foollab.demo import DemoDatabaseError
+    from foollab.ingest import store_email, store_recommendation
+    from foollab.parser import Evidence, ParsedRecommendation
+
+    email_id, _ = store_email(
+        conn, message_id="<mention@x>", received_at="2024-01-02", sender="f", subject="s", body="b", source="imap"
+    )
+    parsed = ParsedRecommendation(
+        ticker="AAPL",
+        action="buy",
+        service="stock_advisor",
+        company="Apple",
+        analyst=None,
+        confidence=1.0,
+        evidence=[Evidence("quote", "we talked about the synthetic demo row in the notes")],
+    )
+    rec_id = store_recommendation(conn, email_id=email_id, rec_date="2024-01-02", parsed=parsed)
+    conn.commit()
+
+    with pytest.raises(DemoDatabaseError):
+        load_demo(conn, settings, count=5)
+    assert conn.execute("SELECT COUNT(*) FROM recommendations WHERE id = ?", (rec_id,)).fetchone()[0] == 1
+
+
+def test_demo_refuses_real_prices_without_recommendations(conn, settings):
+    from foollab.demo import DemoDatabaseError
+
+    conn.execute(
+        "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('AAPL','2024-01-02',999,999,'real')"
+    )
+    conn.commit()
+    with pytest.raises(DemoDatabaseError):
+        load_demo(conn, settings, count=5)
+    row = conn.execute("SELECT close, source FROM prices WHERE ticker = 'AAPL'").fetchone()
+    assert row["close"] == 999 and row["source"] == "real"
+
+
+def test_demo_refuses_to_mix_with_real_recommendations(conn, settings):
+    from foollab.ingest.csv_import import import_csv_text
+
+    import_csv_text(conn, "date,ticker,action\n2024-01-02,AAPL,buy\n")
+    with pytest.raises(RuntimeError, match="own database"):
+        load_demo(conn, settings, count=5)
+    # the real row is untouched
+    assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 1
