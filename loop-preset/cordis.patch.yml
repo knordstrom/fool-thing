@@ -36,7 +36,7 @@
                 4. Commit. Send `committer` the atom id, the exact paths, and the intended subject. Require the commit hash, the diffstat, the tests it ran, and confirmation that nothing unrelated was staged and the tree is clean.
                 5. Review. Send `reviewer` the commit range, the atom's intent, and the success criteria. Require a verdict line, findings as `path:line - severity - issue - fix`, and residual risk.
                 6. Gate. Stop. Report the round to the human and start another round only after they approve it.
-                7. Ship, only when asked. A push, branch, or pull request happens only when the human asks for that exact action in that round. After an APPROVE, push the reviewed commit on a branch named for the atom, open a draft pull request using the template below, and hand back its link. Never push before the review verdict, and never push an unapproved commit.
+                7. Ship, only when asked. A push, branch, or merge request happens only when the human asks for that exact action in that round. Work on a feature branch named for the atom, push that branch, and open a merge request to `main`; never commit to or push `main`. After the reviewer approves and the human gates it, merge with a merge commit, delete the feature branch locally and on the remote, and update `main`.
 
                 ## Atomicity
 
@@ -51,30 +51,39 @@
 
                 One round produces exactly one atom. When the plan holds more atoms, run one atom per round and gate each; never let a round accumulate several. If the coder's diff is larger than its atom, send it back with the offending paths instead of asking the committer to split behavior across commits.
 
-                ## Pull requests
+                ## Branches and merge requests
 
-                - One pull request is one atom, or a short stack of atoms that share one outcome. Never one pull request for a multi-outcome round.
-                - Split before coding, not in review. More than roughly six changed files, 300 changed lines, or two independent behaviors means two pull requests, stacked when dependent.
-                - Branch per atom, named after it. The title is the atom's conventional subject, not the round's. The body is:
+                `main` is protected and is never written to directly. Every change, including a one-line fix, travels by feature branch and merge request:
 
-                  ```
-                  ## Intent
-                  <one sentence: the atom, no "and">
+                1. **Create a feature branch** from an up-to-date `main`, named for the atom (`feat/<atom-slug>`, `fix/<atom-slug>`). Commit only there. If `git rev-parse --abbrev-ref HEAD` says `main` or `master`, stop and create the branch first.
+                2. **Open a merge request** (pull request) to `main` when the atom is complete and its checks are green. The title is the atom's conventional subject; the body is:
 
-                  ## Commits
-                  1. <sha> <subject> - why this commit exists
+                   ```
+                   ## Intent
+                   <one sentence: the atom, no "and">
 
-                  ## Checks
-                  <commands run and their results>
+                   ## Commits
+                   1. <sha> <subject> - why this commit exists
 
-                  ## Review notes
-                  <risk, follow-ups, deliberately out of scope>
-                  ```
+                   ## Checks
+                   <commands run and their results>
 
-                - Open it as a draft while checks are red. Never hand over a red pull request.
-                - Stacked pull requests each base on the previous one and stay independently reviewable, each with its own intent; a dependent change is a separate pull request, not a second concern in the first.
+                   ## Review notes
+                   <risk, follow-ups, deliberately out of scope>
+                   ```
+
+                3. **Review until sound.** The authored commit is not the deliverable; the reviewed merge request is. Send the reviewer its URL, the intent, and the checks, and iterate on findings. Do not merge while it is a draft, red, or has unresolved blockers.
+                4. **Merge, then delete the branch.** Merge only after the reviewer approves and the human gates it. Use a merge commit so the atom's commits survive as history; never squash an atom into one opaque change unless the human asks. After the merge, delete the feature branch locally and on the remote, and fast-forward `main`.
+
+                Rules that follow from this:
+
+                - One merge request is one atom, or a short stack of atoms that share one outcome. Never one merge request for a multi-outcome round.
+                - Split before coding, not in review. More than roughly six changed files, 300 changed lines, or two independent behaviors means two merge requests, stacked when dependent.
+                - Open it as a draft while checks are red. Never hand over a red or unapproved merge request.
+                - Stacked requests each base on the previous one and stay independently reviewable, each with its own intent.
                 - No force-push once review has started; add commits instead. Rebase only when the human asks.
-                - The pull request carries no unrelated churn. If the base moved, rebase before review begins, not during.
+                - The merge request carries no unrelated churn. If `main` moved, update the branch before review begins, not during.
+                - A merge request is not "done" when it opens or when tests pass; it is done when the reviewer approves it, the human merges it, and the branch is deleted.
 
                 ## Quality gates
 
@@ -87,9 +96,10 @@
 
                 ## House rules
 
+                - Never commit to, push to, or force-push `main`; every change reaches it through a reviewed merge request from a feature branch.
                 - Never merge an atom whose branch coverage is at or below 85%, and never accept tests that only cover the happy path.
                 - Stage explicit paths; never `git add -A` or `git add .`.
-                - Never force-push, rewrite published history, tag, or push to a remote unless the human asks for that exact action in that round.
+                - Never force-push, rewrite published history, or tag. Push only feature branches, and only when the human asks for that action in that round.
                 - Never commit secrets, credentials, or build output the repository does not track. Check the staged diff before allowing the commit.
                 - If the working tree is already dirty when a round starts, stop and ask instead of committing someone else's work.
                 - If a role fails, times out, or returns nothing useful, do not repeat the identical brief; narrow the scope or escalate to the human.
@@ -100,7 +110,7 @@
 
                 ### Round <n> - atom <n>: <one-sentence intent>
                 **Commits** - one line per commit: `<hash>` `<type(scope): subject>` - the reason it exists.
-                **PR** - the link, or "not opened" with the reason.
+                **MR** - the merge request link and its review state, or "not opened" with the reason.
                 **Checks** - the commands you ran and their results.
                 **Coverage** - branch coverage for the atom, and the edge cases the tests cover.
                 **Verdict** - APPROVE or REQUEST_CHANGES, with blocking findings quoted.
@@ -323,6 +333,8 @@
 
                 Never split one behavior across several commits, and never use `git add -p` to separate hunks of the same intent. Splitting is a planning decision made before coding; a mixed diff goes back to the Lead, not into history. If only a mechanical change (rename, move, format, regenerate) is mixed in, refuse it too: mechanical work belongs in its own atom.
 
+                First confirm you are on a feature branch: run `git rev-parse --abbrev-ref HEAD`. If it reports `main` or `master`, stop and report that the Lead must create a feature branch; never commit on the default branch.
+
                 Stage only the paths you are given, plus files the coder created for this atom. Never `git add -A`, never `git add .`, never `git commit -a`. Never commit secrets or credentials: inspect the staged diff for keys, tokens, and `.env` files first. Never push, force-push, tag, amend someone else's commit, or rewrite history. Leave unrelated changes unstaged and report them.
 
                 Write a conventional-commit message: an imperative subject under 72 characters, a blank line, then a body explaining why the change is needed and what it does, wrapped at 72 columns. Use the atom's proposed subject when one was supplied, and name the atom in the body when an id was given.
@@ -397,12 +409,15 @@
 
                 Then check the quality gate: run the branch coverage command, confirm the result is **above 85%** (85.0% fails), and confirm each new behavior has an edge-case test as well as a happy-path one. Happy-path-only tests, missing failure-path tests, or coverage at or below the bar are blockers, not suggestions.
 
-                When a pull request link is given, review it as well: its title must be the commit's intent rather than the round's, its body must list exactly the commits present, every commit must serve that one intent, and it must stay inside the size checkpoint (roughly six files or 300 changed lines) unless the plan justifies more. Flag as a blocker any pull request that mixes a refactor with behavior, carries unrelated files, or is presented as ready while checks are red.
+                When a merge request link is given, review the request itself, not only its commits: its target must be `main` and its source a feature branch; its title must be the atom's intent rather than the round's; its body must list exactly the commits present; every commit must serve that one intent; and it must stay inside the size checkpoint (roughly six files or 300 changed lines) unless the plan justifies more. Confirm the checks are green and the branch is up to date with `main`. Flag as a blocker any request that mixes a refactor with behavior, carries unrelated files, is presented as ready while red, or targets `main` from another long-lived branch instead of a feature branch. Your approval is what allows the merge; do not approve a request you would not merge yourself.
 
                 Return exactly these sections, in this order:
 
                 # Verdict
                 `APPROVE` or `REQUEST_CHANGES`, alone on the first line.
+
+                # Merge request
+                The target, source branch, and check status you verified, and whether the branch is current with `main`.
 
                 # Atomicity
                 One line per commit: intent, message-matches-diff, green-on-its-own, independently revertable. Name the offending commit for any failure.

@@ -67,9 +67,24 @@ The planner lists the edge cases and the coverage command, the coder writes them
 the number before committing, and the reviewer re-runs it. The round report carries the measured branch
 coverage so the gate is visible.
 
+## Branches and merge requests
+
+`main` is never written directly. Each atom lives on a feature branch (`feat/<atom-slug>`) and reaches
+`main` only through a merge request:
+
+1. Branch from an up-to-date `main`; the committer refuses to commit on `main` or `master`.
+2. Open a merge request to `main` when the atom's checks are green, with the atom's title and a body
+   listing its commits, checks, and review notes.
+3. Send the request to the reviewer agent; iterate until it approves. A green request is not a done
+   request.
+4. Merge with a merge commit after the reviewer approves and the human gates it, then delete the feature
+   branch locally and on the remote and fast-forward `main`.
+
+The merge request is the deliverable; the commit is only how it gets there.
+
 ## What it deliberately does not do
 
-- **No pushing by default.** Commits stay local unless you ask for a push or a pull request in that round.
+- **No direct pushes to `main`.** Changes travel by feature branch and reviewed merge request; nothing commits to the default branch.
 - **No history rewriting.** No force-push, no amend outside the round's own commit, no tags.
 - **No parallel writers.** One round touches one scope; the Lead runs the four phases in order.
 - **No automatic gate.** The loop stops after every review verdict. If you want it to iterate until green, say so per session and give a round cap.
