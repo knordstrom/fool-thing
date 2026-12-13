@@ -135,11 +135,32 @@ def _fetch_real_prices(
     """
     universe = _universe(settings)
     reports = ensure_many(conn, universe, start, end, settings)
+
+    # Clean synthetic rows for the whole universe before reporting anything: a
+    # partial fetch (one ticker synthetic, another failing) must not leave
+    # synthetic data behind even though the demo is about to fail.
+    placeholders = ",".join("?" for _ in universe)
+    synthetic_tickers = [
+        row["ticker"]
+        for row in conn.execute(
+            f"SELECT DISTINCT ticker FROM prices WHERE source = 'synthetic' AND ticker IN ({placeholders})",
+            tuple(universe),
+        ).fetchall()
+    ]
+    if synthetic_tickers:
+        conn.execute(
+            f"DELETE FROM prices WHERE source = 'synthetic' AND ticker IN ({placeholders})",
+            tuple(universe),
+        )
+        conn.commit()
+
     failed = [f"{report.ticker}: {report.error}" for report in reports if report.error]
-    if failed:
+    problems = list(failed)
+    problems.extend(f"refusing synthetic prices for {ticker}" for ticker in synthetic_tickers)
+    if problems:
         raise DemoDataError(
             "Could not fetch real historical prices for the demo; no synthetic fallback is used.\n"
-            + "\n".join(f"  {item}" for item in failed)
+            + "\n".join(f"  {item}" for item in problems)
         )
 
     counts: dict[str, int] = {}
@@ -152,12 +173,6 @@ def _fetch_real_prices(
         if not rows:
             raise DemoDataError(f"no historical prices for {ticker}; no synthetic fallback is used")
         sources = {row["source"] for row in rows}
-        if "synthetic" in sources:
-            conn.execute(
-                "DELETE FROM prices WHERE ticker = ? AND source = 'synthetic'", (ticker,)
-            )
-            conn.commit()
-            raise DemoDataError(f"refusing synthetic prices for {ticker}")
         if sources != {"yahoo"}:
             raise DemoDataError(
                 f"{ticker} has prices from {', '.join(sorted(str(source) for source in sources))};"

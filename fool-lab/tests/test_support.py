@@ -471,3 +471,24 @@ def test_demo_recognizes_the_older_evidence_marker(conn, settings, demo_prices):
         "SELECT COUNT(*) FROM recommendations WHERE evidence = ?", (DEMO_EVIDENCE_LEGACY,)
     ).fetchone()[0]
     assert legacy == 0
+
+
+def test_partial_fetch_failure_still_removes_synthetic_rows(conn, settings, monkeypatch):
+    from foollab.demo import DemoDataError
+    from foollab.market.store import FetchReport
+
+    def fake(conn, tickers, start, end, settings, *, allow_network=True, providers=None):
+        conn.execute(
+            "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('AAPL','2024-01-02',1,1,'synthetic')"
+        )
+        conn.commit()
+        reports = [FetchReport("AAPL", "synthetic", 1)]
+        reports.extend(
+            FetchReport(ticker, None, 0, error="provider down") for ticker in tickers if ticker != "AAPL"
+        )
+        return reports
+
+    monkeypatch.setattr("foollab.demo.ensure_many", fake)
+    with pytest.raises(DemoDataError):
+        load_demo(conn, settings, count=5)
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
