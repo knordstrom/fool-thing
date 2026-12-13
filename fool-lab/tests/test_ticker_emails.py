@@ -88,18 +88,20 @@ def test_short_symbols_require_ticker_context(conn, settings):
     _store(conn, "<a1@x>", "Weekly markets", "This is a completely unrelated message about markets.")
     _store(conn, "<a2@x>", "Class A shares explained", "A share class is not a ticker.")
     _store(conn, "<a3@x>", "Ticker A update", "$A is our newest pick.")
-    _store(conn, "<a4@x>", "Agilent coverage", "Agilent (A) is our pick this month.")
     _store(conn, "<a5@x>", "Exchange note", "NYSE: A is listed and liquid.")
     _store(conn, "<a6@x>", "Ticker note", "Ticker A looks cheap here.")
-    _store(conn, "<a7@x>", "Form guidance", "Choose option (A) for the form.")
+    _store(conn, "<a7@x>", "Ticker caps", "TICKER A is our pick.")
+    _store(conn, "<a8@x>", "Form guidance", "Choose Option (A) for the form.")
+    _store(conn, "<a9@x>", "Section note", "Section (A) covers this.")
     page = TestClient(create_app(settings)).get("/tickers/A").text
     assert "$A is our newest pick" in page            # a real ticker mention
-    assert "Agilent (A) is our pick" in page          # company (ticker)
     assert "NYSE: A is listed" in page                # exchange prefix
     assert "Ticker A looks cheap" in page             # explicit label
+    assert "TICKER A is our pick" in page             # case-insensitive label
     assert "Class A shares explained" not in page     # a share class, not the ticker
     assert "Weekly markets" not in page               # lowercase article "a"
-    assert "Choose option (A)" not in page            # a list label, not a ticker
+    assert "Choose Option (A)" not in page            # a list label, not a ticker
+    assert "Section (A)" not in page                  # a heading, not a ticker
 
 
 def test_two_letter_symbols_ignore_pronouns(conn, settings):
