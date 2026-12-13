@@ -5,16 +5,28 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import numpy as np
-import pytest
 
 from foollab.comparables import nearest_calls
 from foollab.config import Settings
-from foollab.dataset import build_dataset, feature_vector, labelled_rows, load_panel, unpriceable
-from foollab.db import session
-from foollab.ingest.csv_import import import_csv_text
-from foollab.model import MODEL_VERSION, _alpha_bands, _metrics, load_model, latest_models, predict, train
-from foollab.parser import Evidence, ParsedRecommendation
+from foollab.dataset import (
+    build_dataset,
+    feature_vector,
+    labelled_rows,
+    load_panel,
+    unpriceable,
+)
 from foollab.ingest import store_email, store_recommendation
+from foollab.ingest.csv_import import import_csv_text
+from foollab.model import (
+    MODEL_VERSION,
+    _alpha_bands,
+    _metrics,
+    latest_models,
+    load_model,
+    predict,
+    train,
+)
+from foollab.parser import Evidence, ParsedRecommendation
 
 
 def seed(conn, count: int = 40, service: str = "stock_advisor", ticker_cycle=("AAPL", "MSFT")) -> None:

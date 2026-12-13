@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from foollab.analysis import (
     MIN_BUCKET_TICKERS,
     _burst_bucket,

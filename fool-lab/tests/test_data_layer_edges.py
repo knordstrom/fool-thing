@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from email.message import EmailMessage
 
 import pytest
@@ -18,11 +18,23 @@ from foollab.market.providers import (
     YahooProvider,
     provider_chain,
 )
-from foollab.market.store import coverage, get_bars, is_synthetic, latest_date, upsert_bars
-from foollab.news import _parse_date, _parse_rss, fetch_many, fetch_news, recent_for_ticker, score_text
+from foollab.market.store import (
+    coverage,
+    get_bars,
+    is_synthetic,
+    latest_date,
+    upsert_bars,
+)
+from foollab.news import (
+    _parse_date,
+    _parse_rss,
+    fetch_many,
+    fetch_news,
+    recent_for_ticker,
+    score_text,
+)
 from foollab.parser import Evidence, ParsedRecommendation
 from foollab.text import html_to_text, normalize_text, snippet, strip_urls
-
 
 # ---------------------------------------------------------------- yahoo
 
@@ -192,7 +204,7 @@ RAW_ONE = (
 
 
 class FakeIMAP:
-    instances: list["FakeIMAP"] = []
+    instances: list[FakeIMAP] = []
 
     def __init__(self, host, port):
         self.host = host

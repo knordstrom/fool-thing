@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from foollab.dataset import build_dataset
-from foollab.db import session
 from foollab.ingest.csv_import import import_csv_text
 from foollab.model import train
 from foollab.pipeline import PipelineBusy
@@ -117,7 +116,7 @@ def test_decision_validation_and_updates(client, conn):
     assert ok.status_code == 303
     row = conn.execute("SELECT * FROM decisions WHERE rec_id = ?", (rec_id,)).fetchone()
     assert row["action"] == "act"
-    assert row["size_pct" if "size_pct" in row.keys() else "theoretical_size_pct"] is None
+    assert row["theoretical_size_pct"] is None
     assert row["fill_price"] is None
 
     again = client.post(f"/decisions/{rec_id}", data={"action": "pass"}, follow_redirects=False)
