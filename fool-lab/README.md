@@ -204,8 +204,8 @@ These are deliberate, documented limits rather than mysteries:
 python ../scripts/check_branch_coverage.py coverage.json 85
 ```
 
-`.github/workflows/ci.yml` runs `ruff` and the suite on Python 3.11 and 3.12 for every push and pull
-request, requires **branch coverage above 85%** (85.0% fails) plus combined coverage of at least 85%,
+`.github/workflows/ci.yml` runs `ruff` and the suite on Python 3.11 and 3.12 for pushes to `main` and for
+every pull request, requires **branch coverage above 85%** (85.0% fails) plus combined coverage of at least 85%,
 and uploads `coverage.xml`. The badge numbers include branch coverage (`--cov-branch`), not just
 executed lines. Edge cases are part of the contract: every behavior is expected to ship a failure or
 boundary test alongside its happy path, not only line coverage.
@@ -213,7 +213,8 @@ boundary test alongside its happy path, not only line coverage.
 **Coverage badge.** On a successful push to `main`, a job reads `coverage.xml` and opens (or updates) a
 pull request from `bot/coverage-main` that changes `docs/badges/coverage-main.json`. Because `main` is
 protected, the badge data follows the same branch → review → merge path as code; merging the bot pull
-request updates the badge, and GitHub deletes the bot branch. Coverage for any other branch is in that
+request updates the badge, and GitHub deletes the bot branch. The bot opens its PR with the workflow
+token, so GitHub may hold the run for a maintainer to approve; the diff is a single data file. Coverage for any other branch is in that
 run's logs and `coverage.xml` artifact.
 
 The JSON is the shields.io endpoint schema, so the badge needs no third-party coverage service or

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Turn a coverage.xml into a shields.io endpoint badge for one git branch.
 
-The badge lives on the `badges` branch as `coverage-<branch>.json`, so the
-README can point shields.io at a stable raw URL and every branch gets its own
-badge. `main` also writes `coverage-main.json`, which the README displays.
+Writes `coverage-<branch>.json` for the branch being built, and
+`coverage-main.json` for `main`, under `docs/badges/` in the repository. CI
+commits those files to a `bot/coverage-main` branch and proposes them as a pull
+request, because `main` is protected.
 
 Usage:
     python scripts/publish_coverage.py coverage.xml <branch> [output-dir]

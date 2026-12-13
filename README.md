@@ -44,7 +44,7 @@ cd fool-lab
 ../.venv/bin/python -m pytest -q --cov=foollab --cov-branch --cov-report=term-missing
 ```
 
-CI runs the same suite on Python 3.11 and 3.12 for every push and pull request, lints with `ruff`, and
+CI runs the same suite on Python 3.11 and 3.12 for pushes to `main` and for every pull request, lints with `ruff`, and
 requires branch coverage to stay **above 85%** (85.0% fails) and combined coverage at or above 85%.
 `--cov-branch` means the percentages cover branch targets, not only lines.
 
@@ -52,8 +52,11 @@ requires branch coverage to stay **above 85%** (85.0% fails) and combined covera
 
 `main` is protected and is never written directly. Changes travel on a feature branch
 (`feat/<atom>`) through a pull request to `main`: CI must pass, the reviewer agent reviews the request
-until it is sound, a human merges it, and the branch is deleted. The coverage badge is published the
-same way — CI opens a `bot/coverage-main` pull request instead of committing to `main`.
+until it is sound, the merge waits for the human's go-ahead (the Lead merges with a merge commit, or the
+human presses the button), and the branch is deleted. The coverage badge is published the same way — CI
+opens a `bot/coverage-main` pull request instead of committing to `main`; because it is opened with the
+workflow token, GitHub may hold its checks for a maintainer's approval, and the change is a single
+data file.
 
 ## Nothing here is investment advice
 

@@ -103,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet -- docs/badges; then
+          if [ -z "$(git status --porcelain -- docs/badges)" ]; then
             echo "coverage unchanged; no pull request needed"
             exit 0
           fi
@@ -124,5 +124,5 @@ jobs:
               --title "chore(coverage): update badge" \
               --body "Refreshes \`docs/badges/coverage-main.json\` from ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}.
 
-          \`main\` is protected, so this bot-generated change follows the same branch -> review -> merge path as code. Merge it to update the badge; GitHub deletes \`bot/coverage-main\` afterwards."
+          \`main\` is protected, so this bot-generated change follows the same branch -> review -> merge path as code. Because it is opened with \`GITHUB_TOKEN\`, GitHub may hold its workflow runs for approval; a maintainer should approve the run, then review the one-file data change and merge. GitHub deletes \`bot/coverage-main\` afterwards."
           fi
