@@ -1,1 +1,39 @@
 # fool-thing
+
+Research tooling for Motley Fool recommendations — and the agent presets used to build it.
+
+## Contents
+
+| Path | What it is |
+|---|---|
+| [`fool-lab/`](fool-lab/README.md) | The application: reads Stock Advisor recommendations from email, labels them with forward returns against a benchmark, tests which slices of history actually separate from the base rate, and ranks open calls. |
+| [`loop-preset/`](loop-preset/README.md) | A DeepSeek Harness bundle declaring a gated plan → code → commit → review loop, with planner, coder, committer, and reviewer presets. Used to build and audit the app. |
+
+## Fool Lab in one paragraph
+
+A local Python app that pulls recommendation emails over read-only IMAP (or mbox/CSV), prices each
+ticker, computes forward returns, alpha, and drawdown at five horizons, and then asks whether anything
+about a recommendation predicted that it beat the index. It is built to fail honestly: synthetic
+prices are refused in normal runs, intervals resample tickers rather than rows, multiple comparisons
+are corrected, walk-forward evaluation purges overlapping labels, and a model with no out-of-sample
+evidence is not served at all.
+
+```bash
+cd fool-lab
+python3 -m venv ../.venv && ../.venv/bin/pip install -r requirements.txt
+cp .env.example .env               # IMAP app password, or skip and use mbox/CSV
+../.venv/bin/python -m foollab demo
+../.venv/bin/python -m foollab serve    # http://127.0.0.1:8765
+```
+
+Full documentation, including the data-quality rules and known gaps, is in
+[`fool-lab/README.md`](fool-lab/README.md). Run the suite with:
+
+```bash
+cd fool-lab && ../.venv/bin/python -m pytest -q
+```
+
+## Nothing here is investment advice
+
+The tool measures whether a claimed edge existed in a specific mailbox's history. It does not
+recommend securities, and its output is only as good as the imported history.
