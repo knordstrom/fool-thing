@@ -14,7 +14,7 @@ import json
 import math
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 from sklearn.impute import SimpleImputer
@@ -78,7 +78,7 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
         "horizon": horizon,
         "n": int(len(rows_sorted)),
         "trained_until": rows_sorted[-1]["rec_date"],
-        "created_at": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        "created_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "features": list(NUMERIC_FEATURES),
         "coefficients": coefficients,
         "intercept": float(pipeline.named_steps["model"].intercept_[0]),
@@ -144,10 +144,7 @@ def _walk_forward(X: np.ndarray, y: np.ndarray, *, min_train: int) -> dict:
 def _metrics(y_true: np.ndarray, probs: np.ndarray) -> dict:
     if len(y_true) == 0:
         return {"auc": None, "brier": None, "accuracy": None, "top_decile_lift": None, "n_test": 0}
-    if len(np.unique(y_true)) == 2:
-        auc = float(roc_auc_score(y_true, probs))
-    else:
-        auc = None
+    auc = float(roc_auc_score(y_true, probs)) if len(np.unique(y_true)) == 2 else None
     predicted = (probs >= 0.5).astype(int)
     accuracy = float((predicted == y_true).mean())
     brier = float(brier_score_loss(y_true, probs))
@@ -168,7 +165,7 @@ def _metrics(y_true: np.ndarray, probs: np.ndarray) -> dict:
 
 def _coefficients(pipeline: Pipeline) -> dict[str, float]:
     model = pipeline.named_steps["model"]
-    return {name: float(value) for name, value in zip(NUMERIC_FEATURES, model.coef_[0])}
+    return {name: float(value) for name, value in zip(NUMERIC_FEATURES, model.coef_[0], strict=True)}
 
 
 def load_model(conn: sqlite3.Connection, horizon: int) -> dict | None:

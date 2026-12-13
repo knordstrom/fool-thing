@@ -83,7 +83,7 @@ class Settings:
         return self.data_dir / "raw"
 
     @classmethod
-    def load(cls, env_file: Path | None = None) -> "Settings":
+    def load(cls, env_file: Path | None = None) -> Settings:
         env = _load_env_file(env_file or PROJECT_ROOT / ".env")
         merged = {**env, **{k: v for k, v in os.environ.items() if k.startswith("FOOL_LAB_")}}
 

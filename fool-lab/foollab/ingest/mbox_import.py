@@ -22,7 +22,7 @@ def ingest_mbox(conn: sqlite3.Connection, mbox_path: str | Path, settings: Setti
     parsed = 0
     settings.raw_mail_dir.mkdir(parents=True, exist_ok=True)
 
-    for key in box.keys():
+    for key in box.keys():  # noqa: SIM118
         seen += 1
         raw = box.get_bytes(key)
         message = message_from_bytes(raw)

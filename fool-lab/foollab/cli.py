@@ -20,13 +20,14 @@ from pathlib import Path
 
 from . import __version__
 from .analysis import summarize
-from .config import Settings, settings as load_settings
+from .config import Settings
+from .config import settings as load_settings
 from .dataset import build_dataset, load_panel
 from .db import session
 from .ingest import reprocess
 from .ingest.csv_import import import_csv_text
-from .ingest.mbox_import import ingest_mbox
 from .ingest.imap_sync import sync_imap
+from .ingest.mbox_import import ingest_mbox
 from .market.store import ensure_many
 from .model import train as train_model
 from .news import fetch_many

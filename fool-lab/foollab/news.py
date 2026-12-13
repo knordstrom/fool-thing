@@ -13,7 +13,7 @@ import sqlite3
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 POSITIVE = {
     "beat": 1.0, "beats": 1.0, "surge": 1.0, "surges": 1.0, "soar": 1.0, "soars": 1.0,
@@ -76,11 +76,11 @@ def _parse_date(value: str) -> str:
         try:
             parsed = datetime.strptime(value, fmt)
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed.astimezone(timezone.utc).date().isoformat()
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.astimezone(UTC).date().isoformat()
         except ValueError:
             continue
-    return datetime.now(tz=timezone.utc).date().isoformat()
+    return datetime.now(tz=UTC).date().isoformat()
 
 
 def fetch_news(
@@ -102,7 +102,7 @@ def fetch_news(
     except Exception as exc:
         return {"fetched": 0, "inserted": 0, "error": str(exc)}
 
-    now = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
+    now = datetime.now(tz=UTC).isoformat(timespec="seconds")
     inserted = 0
     items = _parse_rss(payload)
     for item in items:

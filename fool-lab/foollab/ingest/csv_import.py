@@ -13,9 +13,9 @@ from __future__ import annotations
 import csv
 import io
 import sqlite3
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
-from ..parser import ParsedRecommendation, Evidence
+from ..parser import Evidence, ParsedRecommendation
 from . import store_email, store_recommendation
 
 REQUIRED = {"date", "ticker", "action"}
@@ -32,7 +32,7 @@ def _normalize_date(value: str) -> str:
         except ValueError:
             continue
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc).date().isoformat()
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC).date().isoformat()
     except ValueError as exc:
         raise ValueError(f"unrecognized date: {value!r}") from exc
 

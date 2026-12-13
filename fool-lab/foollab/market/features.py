@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from statistics import mean, pstdev
 
 TRADING_DAYS_52W = 252
@@ -29,7 +29,7 @@ class Bars:
         return len(self.dates)
 
     @classmethod
-    def from_rows(cls, rows: list[dict]) -> "Bars":
+    def from_rows(cls, rows: list[dict]) -> Bars:
         dates, close, adj, volume = [], [], [], []
         for row in rows:
             if row.get("close") is None:
@@ -91,7 +91,9 @@ def _beta(asset: list[float], bench: list[float], end: int, window: int) -> floa
     variance = sum((b - bench_mean) ** 2 for b in bench_returns) / (size - 1)
     if variance <= 0:
         return None
-    covariance = sum((a - asset_mean) * (b - bench_mean) for a, b in zip(asset_returns, bench_returns)) / (size - 1)
+    covariance = sum(
+        (a - asset_mean) * (b - bench_mean) for a, b in zip(asset_returns, bench_returns, strict=True)
+    ) / (size - 1)
     return covariance / variance
 
 
@@ -148,8 +150,11 @@ def compute_features(
     features["bench_ret_3m"] = _ret(bench.adj, bench_end, 63) if bench_end >= 20 else None
     features["bench_above_ma200"] = _above_ma(bench.close, bench_end, 200) if bench_end >= 0 else None
 
-    volumes = [v for v in bars.volume[max(0, end - 59) : end + 1] if v]
-    dollar = [c * v for c, v in zip(close[max(0, end - 59) : end + 1], volumes)]
+    # Slices are the same length by construction; zero-volume days are filtered
+    # after multiplying so prices and volumes cannot drift out of alignment.
+    window_close = close[max(0, end - 59) : end + 1]
+    window_volume = bars.volume[max(0, end - 59) : end + 1]
+    dollar = [c * v for c, v in zip(window_close, window_volume, strict=True) if v]
     features["log_dollar_vol_60d"] = math.log10(mean(dollar)) if dollar and mean(dollar) > 0 else None
 
     if news:

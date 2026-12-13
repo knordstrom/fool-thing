@@ -15,10 +15,11 @@ import io
 import math
 import random
 import urllib.request
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterable, Protocol
+from typing import Protocol
 
 
 class ProviderError(RuntimeError):

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from .config import Settings
 from .dataset import build_dataset
@@ -65,7 +65,7 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
         bars = provider.fetch_daily(ticker, price_start, price_end)
         upsert_bars(conn, bars)
 
-    now = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
+    now = datetime.now(tz=UTC).isoformat(timespec="seconds")
     for ticker, company, action, rec_date, analyst, confidence in rows:
         conn.execute(
             "INSERT INTO recommendations(ticker, company, service, action, rec_date, analyst, confidence,"

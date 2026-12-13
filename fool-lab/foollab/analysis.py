@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import random
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from statistics import mean, median
 
 from .config import Settings
@@ -155,7 +155,7 @@ def permutation_spread_test(rows: list[dict], key_fn, iterations: int = 200, see
         shuffled = beats[:]
         rng.shuffle(shuffled)
         synthetic = []
-        for row, beat in zip(rows, shuffled):
+        for row, beat in zip(rows, shuffled, strict=True):
             copy = dict(row)
             copy["beat"] = beat
             synthetic.append(copy)
@@ -237,7 +237,7 @@ def summarize(panel: list[dict], settings: Settings, horizon: int) -> dict:
     verdict = _verdict(rows, groups, settings)
     return {
         "horizon": horizon,
-        "generated_at": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "n": len(rows),
         "overall": overall,
         "groups": groups,

@@ -6,6 +6,7 @@ are never marked seen, so the user's mailbox is left exactly as it was.
 
 from __future__ import annotations
 
+import contextlib
 import imaplib
 import sqlite3
 from email import message_from_bytes
@@ -85,8 +86,7 @@ def sync_imap(conn: sqlite3.Connection, settings: Settings, *, limit: int = 2000
                 stats["recommendations"] += len(parse_email_row(conn, row))
         conn.commit()
     finally:
-        try:
+        # Logging out must never mask the sync result.
+        with contextlib.suppress(Exception):
             client.logout()
-        except Exception:
-            pass
     return stats

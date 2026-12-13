@@ -11,7 +11,6 @@ from __future__ import annotations
 import html
 import json
 import sqlite3
-import traceback
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -23,7 +22,8 @@ from fastapi.templating import Jinja2Templates
 
 from .. import APP_NAME, __version__
 from ..analysis import summarize
-from ..config import Settings, settings as default_settings
+from ..config import Settings
+from ..config import settings as default_settings
 from ..dataset import build_dataset, load_panel
 from ..db import session
 from ..ingest import reprocess
@@ -91,7 +91,7 @@ def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
     synthetic = scalar("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'")
     return {
         "emails": scalar("SELECT COUNT(*) FROM emails"),
-        "unparsed": scalar("SELECT COUNT(*) FROM emails WHERE parsed = 0"),
+        "unparsed": scalar("SELECT COUNT(*) FROM emails WHERE parsed <> 1"),
         "recommendations": scalar("SELECT COUNT(*) FROM recommendations"),
         "open": open_recs,
         "labelled": labelled,
@@ -165,7 +165,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ranking = rank(conn, settings, limit=6)
             recent = _recent(conn, 10)
             unparsed = conn.execute(
-                "SELECT id, received_at, subject FROM emails WHERE parsed = 0 ORDER BY received_at DESC LIMIT 5"
+                "SELECT id, received_at, subject FROM emails WHERE parsed <> 1 ORDER BY received_at DESC LIMIT 5"
             ).fetchall()
         return render(
             request,
@@ -265,7 +265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session(settings.db_path) as conn:
             summary = _summary(conn, settings)
             unparsed = [dict(row) for row in conn.execute(
-                "SELECT id, received_at, subject, sender FROM emails WHERE parsed = 0 ORDER BY received_at DESC LIMIT 10"
+                "SELECT id, received_at, subject, sender FROM emails WHERE parsed <> 1 ORDER BY received_at DESC LIMIT 10"
             ).fetchall()]
         return render(
             request,
@@ -290,7 +290,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 else:
                     temp = settings.data_dir / "uploads"
                     temp.mkdir(parents=True, exist_ok=True)
-                    path = temp / (file.filename or "upload.mbox")
+                    # Path(...).name strips any directory component a client sent.
+                    path = temp / (Path(file.filename or "upload.mbox").name or "upload.mbox")
                     path.write_bytes(raw)
                     stats = ingest_mbox(conn, path, settings)
             message = f"Imported {name}: {json.dumps(stats, default=str)}"

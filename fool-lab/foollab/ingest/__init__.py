@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
 from ..parser import ParsedRecommendation, parse_email
@@ -13,10 +13,10 @@ from ..text import html_to_text
 
 def _iso_date(value: datetime | None) -> str:
     if value is None:
-        return datetime.now(tz=timezone.utc).date().isoformat()
+        return datetime.now(tz=UTC).date().isoformat()
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).date().isoformat()
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).date().isoformat()
 
 
 def parse_date_header(raw: str | None) -> str:
@@ -44,7 +44,7 @@ def store_email(
     Returns (email id, inserted?). Emails without a Message-ID still insert;
     re-running an mbox import then creates duplicates, which the CLI warns about.
     """
-    now = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
+    now = datetime.now(tz=UTC).isoformat(timespec="seconds")
     if message_id:
         existing = conn.execute("SELECT id FROM emails WHERE message_id = ?", (message_id,)).fetchone()
         if existing:
@@ -64,7 +64,7 @@ def store_recommendation(
     rec_date: str,
     parsed: ParsedRecommendation,
 ) -> int | None:
-    now = datetime.now(tz=timezone.utc).isoformat(timespec="seconds")
+    now = datetime.now(tz=UTC).isoformat(timespec="seconds")
     existing = conn.execute(
         "SELECT id FROM recommendations WHERE email_id = ? AND ticker = ? AND action = ?",
         (email_id, parsed.ticker, parsed.action),
@@ -91,13 +91,23 @@ def store_recommendation(
 
 
 def parse_email_row(conn: sqlite3.Connection, row: sqlite3.Row) -> list[int]:
-    """Parse one stored email and insert its recommendation(s)."""
+    """Parse one stored email and insert its recommendation(s).
+
+    `emails.parsed` is 0 (never processed), 1 (produced a recommendation), or
+    2 (processed, nothing found). The UI uses that split to show the mail the
+    parser could not turn into a call, which is the mail worth reviewing.
+    """
     parsed = parse_email(row["subject"] or "", row["sender"] or "", row["body"] or "")
-    conn.execute("UPDATE emails SET parsed = 1 WHERE id = ?", (row["id"],))
-    if parsed is None:
-        return []
-    rec_id = store_recommendation(conn, email_id=int(row["id"]), rec_date=row["received_at"], parsed=parsed)
-    return [rec_id] if rec_id else []
+    created: list[int] = []
+    if parsed is not None:
+        rec_id = store_recommendation(conn, email_id=int(row["id"]), rec_date=row["received_at"], parsed=parsed)
+        if rec_id:
+            created.append(rec_id)
+    has_recommendation = conn.execute(
+        "SELECT COUNT(*) FROM recommendations WHERE email_id = ?", (row["id"],)
+    ).fetchone()[0]
+    conn.execute("UPDATE emails SET parsed = ? WHERE id = ?", (1 if has_recommendation else 2, row["id"]))
+    return created
 
 
 def reprocess(conn: sqlite3.Connection, *, only_unparsed: bool = False) -> dict[str, int]:

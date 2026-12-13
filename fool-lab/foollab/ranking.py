@@ -10,7 +10,7 @@ people into bad trades.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from .config import Settings
 from .dataset import load_panel
@@ -140,7 +140,7 @@ def rank(
 
     items.sort(key=lambda item: (-(item["score"] or 0), item["rec_date"]), reverse=False)
     return {
-        "generated_at": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        "generated_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "horizon": horizon,
         "model": {
             "available": model is not None,
