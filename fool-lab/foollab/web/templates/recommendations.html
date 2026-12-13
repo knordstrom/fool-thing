@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Recommendations · {{ app_name }}{% endblock %}
+{% block title %}Calls · {{ app_name }}{% endblock %}
 {% block content %}
-<h1>Recommendations</h1>
+<h1>Calls</h1>
 
-<form class="filters" method="get" action="/recommendations">
+<form class="filterbar" method="get" action="/recommendations">
   <input type="search" name="q" value="{{ filters.q }}" placeholder="Ticker or company">
   <select name="service">
     <option value="">All services</option>
@@ -13,8 +13,7 @@
     <option value="">All calls</option>
     {% for action in actions %}<option value="{{ action }}" {{ 'selected' if action == filters.action else '' }}>{{ action }}</option>{% endfor %}
   </select>
-  <button type="submit">Filter</button>
-  <a class="button-like" href="/recommendations">Reset</a>
+  <button class="btn" type="submit">Filter</button>
 </form>
 
 {% if rows %}
@@ -22,7 +21,7 @@
   <thead>
     <tr>
       <th>Date</th><th>Ticker</th><th>Company</th><th>Call</th><th>Service</th>
-      <th>Analyst</th><th>Confidence</th><th>12m alpha</th><th>Result</th>
+      <th>Confidence</th><th>12m alpha</th><th>Result</th><th>Decision</th>
     </tr>
   </thead>
   <tbody>
@@ -33,18 +32,18 @@
       <td>{{ row.company or '—' }}</td>
       <td><span class="pill {{ row.action }}">{{ row.action }}</span></td>
       <td>{{ row.service or '—' }}</td>
-      <td>{{ row.analyst or '—' }}</td>
       <td class="num">{{ row.confidence | pct(0) }}</td>
       <td class="num">
         {% if row.alpha is not none %}<span class="{{ 'good' if row.alpha > 0 else 'bad' }}">{{ row.alpha | pct }}</span>{% else %}—{% endif %}
       </td>
-      <td>{% if row.beat == 1 %}beat{% elif row.beat == 0 %}missed{% else %}<small>open</small>{% endif %}</td>
+      <td>{% if row.beat == 1 %}beat{% elif row.beat == 0 %}missed{% else %}<small class="muted">open</small>{% endif %}</td>
+      <td>{% if row.decision %}<span class="badge {{ row.decision.action }}">{{ row.decision.action }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 <p class="hint">{{ rows | length }} rows shown (max 500).</p>
 {% else %}
-<p class="empty">No recommendations match. <a href="/import">Import some</a>.</p>
+<p class="empty">No recommendations match. Import some on the <a href="/pipeline">Pipeline</a> page.</p>
 {% endif %}
 {% endblock %}

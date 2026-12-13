@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -101,6 +101,46 @@ CREATE TABLE IF NOT EXISTS news (
 );
 
 CREATE INDEX IF NOT EXISTS idx_news_ticker_date ON news(ticker, published_at);
+
+CREATE TABLE IF NOT EXISTS predictions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rec_id INTEGER NOT NULL REFERENCES recommendations(id) ON DELETE CASCADE,
+    horizon_days INTEGER NOT NULL,
+    model_run_id INTEGER NOT NULL REFERENCES runs(id),
+    probability REAL NOT NULL,
+    expected_alpha REAL,
+    base_rate REAL,
+    calibration_gap REAL,
+    features_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    outcome_alpha REAL,
+    resolved_at TEXT,
+    UNIQUE(rec_id, horizon_days, model_run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_predictions_open ON predictions(resolved_at);
+
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rec_id INTEGER NOT NULL UNIQUE REFERENCES recommendations(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    theoretical_size_pct REAL,
+    fill_price REAL,
+    fill_shares REAL,
+    fill_date TEXT,
+    note TEXT,
+    decided_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    step TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    counts TEXT,
+    error TEXT
+);
 
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

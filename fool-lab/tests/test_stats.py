@@ -83,7 +83,11 @@ def test_a_bucket_of_one_ticker_can_never_promote_a_verdict(settings):
 
 
 def test_cluster_test_moves_whole_tickers_and_handles_uneven_sizes():
-    from foollab.analysis import _modal_key_per_ticker, _spread_with_ticker_keys, permutation_spread_test
+    from foollab.analysis import (
+        _modal_key_per_ticker,
+        _spread_with_ticker_keys,
+        permutation_spread_test,
+    )
 
     # MULTI contributes rows to both slices, and the tickers have very
     # different row counts. Both slices have at least ten rows, so the spread is

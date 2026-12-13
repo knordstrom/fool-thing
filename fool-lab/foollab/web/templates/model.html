@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Model · {{ app_name }}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Model</h1>
+    <p class="lede">Walk-forward evidence only: every scored row came from a model that had not seen it, with labels purged across the boundary.</p>
+  </div>
+  <form class="filterbar" method="get" action="/model">
+    <label>Horizon
+      <select name="horizon" onchange="this.form.submit()">
+        {% for value in horizons %}<option value="{{ value }}" {{ 'selected' if value == horizon else '' }}>{{ value }}d</option>{% endfor %}
+      </select>
+    </label>
+  </form>
+</div>
+
+{% if not artifact %}
+<div class="banner">
+  <strong>No usable model for {{ horizon }} days.</strong>
+  Either there is not enough completed history yet, or every purged fold was empty and training refused.
+  Check <a href="/pipeline">Pipeline</a> for the last training result.
+</div>
+{% else %}
+<div class="stat-row">
+  <div class="stat"><span>{{ artifact.metrics.auc | pct(0) if artifact.metrics.auc is not none else '—' }}</span><label>AUC</label></div>
+  <div class="stat"><span>{{ artifact.metrics.accuracy | pct(0) if artifact.metrics.accuracy is not none else '—' }}</span><label>accuracy</label></div>
+  <div class="stat"><span>{{ '%.3f' % artifact.metrics.brier if artifact.metrics.brier is not none else '—' }}</span><label>Brier</label></div>
+  <div class="stat"><span>{{ artifact.metrics.mean_prediction | pct(0) if artifact.metrics.get('mean_prediction') is not none else '—' }}</span><label>mean prediction</label></div>
+  <div class="stat"><span>{{ artifact.metrics.base_rate_test | pct(0) if artifact.metrics.get('base_rate_test') is not none else '—' }}</span><label>test base rate</label></div>
+  <div class="stat"><span>{{ artifact.metrics.n_test }}</span><label>out-of-sample rows</label></div>
+</div>
+
+<div class="grid">
+  <section class="card">
+    <h2>Walk-forward folds</h2>
+    {{ fold_svg | safe }}
+    <p class="hint">{{ artifact.metrics.folds }} scored fold(s). {{ artifact.metrics.purge }}.</p>
+  </section>
+  <section class="card">
+    <h2>Calibration</h2>
+    {{ calibration_svg | safe }}
+    <p class="hint">Frozen predictions that have resolved. Compare with the model's own test folds above.</p>
+  </section>
+</div>
+
+<div class="grid">
+  <section class="card">
+    <h2>What moves the score</h2>
+    {{ coefficient_svg | safe }}
+    <details class="table-fallback">
+      <summary>Numbers</summary>
+      <table class="tight">
+        <thead><tr><th>Feature</th><th>Coefficient (standardised)</th></tr></thead>
+        <tbody>
+        {% for row in coefficients %}
+          <tr><td>{{ row.label }}</td><td class="num">{{ '%+.3f' % row.value }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    <p class="hint">Positive pushes the probability up. Units are standard deviations, so magnitudes are comparable.</p>
+  </section>
+
+  <section class="card">
+    <h2>Shadow book</h2>
+    <div class="stat-row">
+      <div class="stat"><span>{{ shadow.n_predictions }}</span><label>predictions frozen</label></div>
+      <div class="stat"><span>{{ shadow.n_resolved }}</span><label>resolved</label></div>
+      <div class="stat"><span>{{ shadow.hit_rate | pct(0) if shadow.hit_rate is not none else '—' }}</span><label>hit rate</label></div>
+    </div>
+    {% if shadow.decision_summary %}
+    <table class="tight">
+      <thead><tr><th>Decision</th><th>Count</th><th>Mean alpha</th></tr></thead>
+      <tbody>
+        <tr><td>Acted</td><td class="num">{{ shadow.decision_summary.acted }}</td>
+          <td class="num">{{ shadow.decision_summary.acted_mean_alpha | pct if shadow.decision_summary.acted_mean_alpha is not none else '—' }}</td></tr>
+        <tr><td>Passed</td><td class="num">{{ shadow.decision_summary.passed }}</td>
+          <td class="num">{{ shadow.decision_summary.passed_mean_alpha | pct if shadow.decision_summary.passed_mean_alpha is not none else '—' }}</td></tr>
+      </tbody>
+    </table>
+    <p class="hint">
+      {{ shadow.decision_summary.fills_recorded }} actual fill(s) recorded.
+      {% if shadow.decision_summary.mean_slippage is not none %}
+        Mean fill versus the theoretical entry: {{ shadow.decision_summary.mean_slippage | pct(2) }}.
+      {% endif %}
+    </p>
+    {% endif %}
+    {% if shadow.n_resolved == 0 %}
+      <p class="empty">No frozen prediction has resolved yet. This is the honest scorecard; it fills in as horizons close.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if shadow.by_model %}
+<section class="card">
+  <h2>By model version</h2>
+  <table class="tight">
+    <thead><tr><th>Run</th><th>Version</th><th>Trained through</th><th>Predictions</th><th>Resolved</th><th>Hit rate</th><th>Mean alpha</th></tr></thead>
+    <tbody>
+    {% for row in shadow.by_model %}
+      <tr>
+        <td>{{ row.model_run_id }}</td>
+        <td>v{{ row.version }}</td>
+        <td>{{ row.trained_until or '—' }}</td>
+        <td class="num">{{ row.n }}</td>
+        <td class="num">{{ row.resolved }}</td>
+        <td class="num">{{ row.hit_rate | pct(0) if row.hit_rate is not none else '—' }}</td>
+        <td class="num">{{ row.mean_alpha | pct if row.mean_alpha is not none else '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% endif %}
+{% endblock %}

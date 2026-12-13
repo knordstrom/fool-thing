@@ -1,22 +1,38 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <script>
+    (function () {
+      try {
+        var forced = new URLSearchParams(location.search).get('theme');
+        if (forced === 'dark' || forced === 'light') {
+          document.documentElement.dataset.theme = forced;
+          return;
+        }
+        var stored = localStorage.getItem('fool-lab-theme');
+        var dark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) { /* theme is a preference, never a failure */ }
+    })();
+  </script>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+{% set p = request.url.path %}
 <header class="topbar">
-  <a class="brand" href="/">{{ app_name }}</a>
+  <a class="brand" href="/today">{{ app_name }}</a>
   <nav>
-    <a href="/">Dashboard</a>
-    <a href="/recommendations">Recommendations</a>
-    <a href="/ranking">Priority</a>
-    <a href="/analysis">Evidence</a>
-    <a href="/import">Import</a>
+    <a href="/today" class="{{ 'on' if p == '/' or p.startswith('/today') }}">Today</a>
+    <a href="/outcomes" class="{{ 'on' if p.startswith('/outcomes') }}">Outcomes</a>
+    <a href="/model" class="{{ 'on' if p.startswith('/model') }}">Model</a>
+    <a href="/pipeline" class="{{ 'on' if p.startswith('/pipeline') }}">Pipeline</a>
+    <a href="/recommendations" class="{{ 'on' if p.startswith('/recommendations') }}">Calls</a>
   </nav>
   <span class="version">v{{ version }}</span>
+  <button id="theme-toggle" class="btn ghost small" type="button" aria-live="polite">Theme</button>
 </header>
 
 <main>
@@ -26,9 +42,27 @@
 
 <footer>
   <p>
-    Local research tool. Nothing here is investment advice, and the numbers are only as good as the
-    history you imported. Past performance does not predict future returns.
+    Local research tool. Nothing here is investment advice. Scores are directional estimates with the
+    calibration shown beside them; history is only as good as what you imported.
   </p>
 </footer>
+
+<script>
+  (function () {
+    var button = document.getElementById('theme-toggle');
+    var root = document.documentElement;
+    function label() {
+      button.textContent = root.dataset.theme === 'dark' ? 'Light' : 'Dark';
+    }
+    label();
+    button.addEventListener('click', function () {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('fool-lab-theme', root.dataset.theme); } catch (e) {}
+      label();
+      window.dispatchEvent(new CustomEvent('theme-change'));
+    });
+  })();
+</script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

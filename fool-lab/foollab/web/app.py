@@ -1,17 +1,22 @@
-"""Local web UI: a thin server-rendered layer over the pipeline.
+"""Local web UI: server-rendered screens over the pipeline.
 
-No build step, no CDN, no client-side state. Every page is a GET that reads the
-database, and every action is a POST that runs one pipeline step and redirects
-with a message — which makes the app usable from a phone on the same machine and
-trivial to debug.
+Five destinations, each answering one question:
+
+    /today       what needs a decision, and is the data fresh enough to trust?
+    /outcomes    does anything actually separate from the base rate?
+    /model       is the model any good out of sample?
+    /pipeline    run the steps, see what failed
+    /recommendations/{id}  one call in depth
+
+Charts are generated as inline SVG (no CDN, no build step) and inherit the theme
+through CSS variables. Every chart is paired with its numbers in a table.
 """
 
 from __future__ import annotations
 
-import html
 import json
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -22,64 +27,47 @@ from fastapi.templating import Jinja2Templates
 
 from .. import APP_NAME, __version__
 from ..analysis import summarize
+from ..comparables import nearest_calls
 from ..config import Settings
 from ..config import settings as default_settings
-from ..dataset import build_dataset, load_panel
+from ..dataset import load_panel, unpriceable
 from ..db import session
-from ..ingest import reprocess
 from ..ingest.csv_import import import_csv_text
-from ..ingest.imap_sync import sync_imap
 from ..ingest.mbox_import import ingest_mbox
-from ..market.store import ensure_many, get_bars
-from ..model import latest_models, train
-from ..news import fetch_many
-from ..ranking import rank
+from ..market.store import get_bars
+from ..model import latest_models, load_model, predict
+from ..pipeline import STEP_IDS, PipelineBusy, start_step
+from ..pipeline import status as pipeline_status
+from ..ranking import FEATURE_LABELS, rank
+from ..shadowbook import scorecard
+from . import charts
 
 WEB_DIR = Path(__file__).resolve().parent
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 TEMPLATES.env.globals.update(app_name=APP_NAME, version=__version__)
 
 
-def _fmt_pct(value: float | None, digits: int = 1) -> str:
+# ---------------------------------------------------------------- filters
+
+
+def _fmt_pct(value, digits: int = 1) -> str:
     if value is None:
         return "—"
-    return f"{value * 100:.{digits}f}%"
+    return f"{float(value) * 100:.{digits}f}%"
 
 
-_SUMMARY_CACHE: dict = {}
-
-
-def summarize_cached(conn: sqlite3.Connection, settings: Settings, horizon: int) -> dict:
-    """Summarize with a cache keyed by the database's on-disk stamps.
-
-    A permutation test is cheap but not free, and the dashboard and analysis page
-    both render it; caching keeps the UI instant without ever serving a result
-    computed before the last write.
-    """
-    path = Path(settings.db_path)
-    stamps = []
-    for candidate in (path, path.with_name(path.name + "-wal")):
-        try:
-            stamps.append(candidate.stat().st_mtime_ns)
-        except OSError:
-            stamps.append(0)
-    key = (str(path), tuple(stamps), horizon)
-    cached = _SUMMARY_CACHE.get(key)
-    if cached is not None:
-        return cached
-    result = summarize(load_panel(conn, horizon), settings, horizon)
-    if len(_SUMMARY_CACHE) > 8:
-        _SUMMARY_CACHE.clear()
-    _SUMMARY_CACHE[key] = result
-    return result
-
-
-TEMPLATES.env.filters["pct"] = _fmt_pct
-TEMPLATES.env.filters["money"] = lambda value: "—" if value is None else f"${value:,.2f}"
+def _short_time(value: str | None) -> str:
+    """'2026-12-13T01:58:20+00:00' -> 'Dec 13 01:58' for tables and rails."""
+    if not value:
+        return "never"
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return str(value)[:16]
+    return parsed.strftime("%b %d %H:%M")
 
 
 def _safe_url(value: str | None) -> str:
-    """Only http(s) links reach an anchor href; anything else becomes '#'."""
     try:
         parsed = urlparse(value or "")
     except ValueError:
@@ -87,21 +75,46 @@ def _safe_url(value: str | None) -> str:
     return value if parsed.scheme in {"http", "https"} and parsed.netloc else "#"
 
 
+TEMPLATES.env.filters["pct"] = _fmt_pct
+TEMPLATES.env.filters["money"] = lambda value: "—" if value is None else f"${float(value):,.2f}"
 TEMPLATES.env.filters["safe_url"] = _safe_url
+TEMPLATES.env.filters["shorttime"] = _short_time
 
 
 def _require_same_origin(request: Request) -> None:
-    """Cheap CSRF guard: a cross-site form POST carries a foreign Origin.
-
-    Local-only apps are still reachable from any page the browser visits, so a
-    POST without a matching Origin/Host pair is refused rather than trusted.
-    """
     origin = request.headers.get("origin")
     if not origin:
         return
-    host = request.headers.get("host", "")
-    if urlparse(origin).netloc != host:
+    if urlparse(origin).netloc != request.headers.get("host", ""):
         raise HTTPException(status_code=403, detail="cross-origin POST refused")
+
+
+# ---------------------------------------------------------------- queries
+
+_SUMMARY_CACHE: dict = {}
+
+
+def _stamp(settings: Settings) -> tuple[str, int, int]:
+    path = Path(settings.db_path)
+    stamps = []
+    for candidate in (path, path.with_name(path.name + "-wal")):
+        try:
+            stamps.append(candidate.stat().st_mtime_ns)
+        except OSError:
+            stamps.append(0)
+    return (str(path), stamps[0], stamps[1])
+
+
+def summarize_cached(conn: sqlite3.Connection, settings: Settings, horizon: int) -> dict:
+    key = (*_stamp(settings), horizon)
+    cached = _SUMMARY_CACHE.get(key)
+    if cached is not None:
+        return cached
+    result = summarize(load_panel(conn, horizon), settings, horizon)
+    if len(_SUMMARY_CACHE) > 12:
+        _SUMMARY_CACHE.clear()
+    _SUMMARY_CACHE[key] = result
+    return result
 
 
 def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
@@ -110,24 +123,52 @@ def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
         return int(row[0] or 0) if row else 0
 
     horizon = settings.default_horizon
-    labelled = scalar("SELECT COUNT(*) FROM labels WHERE horizon_days = ?", (horizon,))
-    open_recs = scalar("SELECT COUNT(*) FROM recommendations WHERE status = 'open'")
-    models = latest_models(conn)
-    price_tickers = scalar("SELECT COUNT(DISTINCT ticker) FROM prices")
-    synthetic = scalar("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'")
     return {
         "emails": scalar("SELECT COUNT(*) FROM emails"),
-        "unparsed": scalar("SELECT COUNT(*) FROM emails WHERE parsed <> 1"),
+        "no_call": scalar("SELECT COUNT(*) FROM emails WHERE parsed <> 1"),
         "recommendations": scalar("SELECT COUNT(*) FROM recommendations"),
-        "open": open_recs,
+        "open": scalar("SELECT COUNT(*) FROM recommendations WHERE status = 'open'"),
         "unpriceable": scalar("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'"),
-        "labelled": labelled,
+        "labelled": scalar("SELECT COUNT(*) FROM labels WHERE horizon_days = ?", (horizon,)),
         "horizon": horizon,
-        "price_tickers": price_tickers,
-        "synthetic_tickers": synthetic,
-        "model_horizons": sorted(models.keys()),
+        "predictions": scalar("SELECT COUNT(*) FROM predictions"),
+        "resolved_predictions": scalar("SELECT COUNT(*) FROM predictions WHERE resolved_at IS NOT NULL"),
+        "decisions": scalar("SELECT COUNT(*) FROM decisions"),
         "low_confidence": scalar("SELECT COUNT(*) FROM recommendations WHERE confidence < 0.6"),
     }
+
+
+def _data_flags(conn: sqlite3.Connection, settings: Settings) -> dict:
+    synthetic = conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'").fetchone()[0]
+    synthetic_used = conn.execute(
+        "SELECT COUNT(DISTINCT p.ticker) FROM prices p"
+        " JOIN recommendations r ON r.ticker = p.ticker"
+        " JOIN labels l ON l.rec_id = r.id"
+        " WHERE p.source = 'synthetic'"
+    ).fetchone()[0]
+    benchmark = conn.execute(
+        "SELECT source FROM prices WHERE ticker = ? GROUP BY source ORDER BY COUNT(*) DESC LIMIT 1",
+        (settings.benchmark.upper(),),
+    ).fetchone()
+    unpriceable_count = conn.execute(
+        "SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'"
+    ).fetchone()[0]
+    return {
+        "synthetic_tickers": int(synthetic or 0),
+        "synthetic_used": int(synthetic_used or 0),
+        "unpriceable": int(unpriceable_count or 0),
+        "benchmark_source": benchmark[0] if benchmark else None,
+    }
+
+
+def _funnel(conn: sqlite3.Connection, settings: Settings) -> list[tuple[str, int]]:
+    emails = conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0]
+    recs = conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0]
+    priced = conn.execute("SELECT COUNT(*) FROM features").fetchone()[0]
+    labelled = conn.execute(
+        "SELECT COUNT(*) FROM labels WHERE horizon_days = ?", (settings.default_horizon,)
+    ).fetchone()[0]
+    return [("emails", emails), ("calls", recs), ("priced", priced), ("labelled", labelled), ("trainable", labelled)]
 
 
 def _recent(conn: sqlite3.Connection, horizon: int, limit: int = 20) -> list[dict]:
@@ -140,59 +181,52 @@ def _recent(conn: sqlite3.Connection, horizon: int, limit: int = 20) -> list[dic
     return [dict(row) for row in rows]
 
 
-def _data_flags(conn: sqlite3.Connection, settings: Settings) -> dict:
-    synthetic = conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'").fetchone()[0]
-    # Synthetic prices that actually reached labels are different from synthetic
-    # rows that were refused: the first makes the numbers a simulation.
-    synthetic_used = conn.execute(
-        "SELECT COUNT(DISTINCT p.ticker) FROM prices p"
-        " JOIN recommendations r ON r.ticker = p.ticker"
-        " JOIN labels l ON l.rec_id = r.id"
-        " WHERE p.source = 'synthetic'"
-    ).fetchone()[0]
-    unpriceable = conn.execute("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'").fetchone()[0]
-    benchmark_source = conn.execute(
-        "SELECT source FROM prices WHERE ticker = ? GROUP BY source ORDER BY COUNT(*) DESC LIMIT 1",
-        (settings.benchmark.upper(),),
+def _decision(conn: sqlite3.Connection, rec_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM decisions WHERE rec_id = ?", (rec_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def _preflight(conn: sqlite3.Connection, settings: Settings) -> list[dict]:
+    last_sync = conn.execute(
+        "SELECT finished_at FROM pipeline_runs WHERE step = 'sync' AND status = 'ok' ORDER BY id DESC LIMIT 1"
     ).fetchone()
-    return {
-        "synthetic_tickers": int(synthetic or 0),
-        "synthetic_used": int(synthetic_used or 0),
-        "unpriceable": int(unpriceable or 0),
-        "benchmark_source": benchmark_source[0] if benchmark_source else None,
-    }
+    emails_after = 0
+    if last_sync and last_sync["finished_at"]:
+        emails_after = conn.execute(
+            "SELECT COUNT(*) FROM emails WHERE created_at > ?", (last_sync["finished_at"],)
+        ).fetchone()[0]
+    model_row = conn.execute(
+        "SELECT finished_at FROM pipeline_runs WHERE step = 'train' AND status = 'ok' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return [
+        {
+            "label": "new emails",
+            "value": emails_after,
+            "detail": "since the last successful sync" if last_sync else "no sync has run yet",
+            "tone": "warn" if not last_sync and settings.imap_configured else "ok",
+        },
+        {
+            "label": "unpriceable calls",
+            "value": conn.execute("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'").fetchone()[0],
+            "detail": "no usable price history",
+            "tone": "warn",
+        },
+        {
+            "label": "emails with no call",
+            "value": conn.execute("SELECT COUNT(*) FROM emails WHERE parsed <> 1").fetchone()[0],
+            "detail": "newsletters are expected here",
+            "tone": "ok",
+        },
+        {
+            "label": "model age",
+            "value": model_row["finished_at"] if model_row else None,
+            "detail": "last successful training run",
+            "tone": "warn" if not model_row else "ok",
+        },
+    ]
 
 
-def _price_spark(conn: sqlite3.Connection, ticker: str, center: str, width: int = 520, height: int = 120) -> str:
-    """Inline SVG price line around a recommendation date. No chart library."""
-    center_date = datetime.fromisoformat(center[:10]).date()
-    start = center_date - timedelta(days=200)
-    end = center_date + timedelta(days=400)
-    bars = get_bars(conn, ticker, start, end)
-    if len(bars) < 2:
-        return ""
-    values = [bar["adj_close"] or bar["close"] for bar in bars]
-    lo, hi = min(values), max(values)
-    span = (hi - lo) or 1.0
-    pad = 6
-    points = []
-    for index, value in enumerate(values):
-        x = pad + (width - 2 * pad) * index / (len(values) - 1)
-        y = height - pad - (height - 2 * pad) * (value - lo) / span
-        points.append(f"{x:.1f},{y:.1f}")
-    entry_index = next((i for i, bar in enumerate(bars) if bar["date"] >= center), None)
-    marker = ""
-    if entry_index is not None:
-        x = pad + (width - 2 * pad) * entry_index / (len(values) - 1)
-        marker = (
-            f'<line x1="{x:.1f}" y1="0" x2="{x:.1f}" y2="{height}" stroke="#b45309" stroke-dasharray="3 3" stroke-width="1"/>'
-            f'<text x="{min(x + 4, width - 70):.1f}" y="12" fill="#b45309" font-size="10">recommendation</text>'
-        )
-    return (
-        f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="{html.escape(ticker)} price">'
-        f'<polyline points="{" ".join(points)}" fill="none" stroke="#2563eb" stroke-width="1.6"/>'
-        f"{marker}</svg>"
-    )
+# ---------------------------------------------------------------- app
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -204,35 +238,203 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return TEMPLATES.TemplateResponse(
             request=request,
             name=name,
-            context={"request": request, "settings": settings, "message": request.query_params.get("msg"), **context},
+            context={
+                "request": request,
+                "settings": settings,
+                "message": request.query_params.get("msg"),
+                "theme": request.cookies.get("theme", "auto"),
+                **context,
+            },
         )
 
-    @app.get("/", response_class=HTMLResponse)
-    def dashboard(request: Request) -> HTMLResponse:
+    # ---------- today ----------
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse(url="/today", status_code=307)
+
+    @app.get("/today", response_class=HTMLResponse)
+    def today(request: Request) -> HTMLResponse:
         with session(settings.db_path) as conn:
             summary = _summary(conn, settings)
-            verdict = summarize_cached(conn, settings, settings.default_horizon)["verdict"]
-            ranking = rank(conn, settings, limit=6)
-            recent = _recent(conn, settings.default_horizon, 10)
-            unparsed = conn.execute(
-                "SELECT id, received_at, subject FROM emails WHERE parsed <> 1 ORDER BY received_at DESC LIMIT 5"
-            ).fetchall()
+            ranking = rank(conn, settings, limit=50)
+            pipeline = pipeline_status(conn)
             flags = _data_flags(conn, settings)
+            funnel = _funnel(conn, settings)
+            verdict = summarize_cached(conn, settings, settings.default_horizon)["verdict"]
+            recent_runs = [dict(row) for row in conn.execute(
+                "SELECT * FROM pipeline_runs ORDER BY id DESC LIMIT 5"
+            ).fetchall()]
         return render(
             request,
-            "index.html",
+            "today.html",
             summary=summary,
-            verdict=verdict,
             ranking=ranking,
-            recent=recent,
+            pipeline=pipeline,
             flags=flags,
-            unparsed=[dict(row) for row in unparsed],
+            funnel=funnel,
+            funnel_svg=charts.funnel(funnel),
+            verdict=verdict,
+            recent_runs=recent_runs,
         )
 
+    # ---------- outcomes ----------
+    @app.get("/outcomes", response_class=HTMLResponse)
+    def outcomes(
+        request: Request,
+        horizon: int | None = None,
+        action: str = "",
+        service: str = "",
+        min_n: int = 0,
+        group: str = "momentum",
+    ) -> HTMLResponse:
+        horizon = horizon or settings.default_horizon
+        with session(settings.db_path) as conn:
+            panel = load_panel(conn, horizon)
+            flags = _data_flags(conn, settings)
+            shadow = scorecard(conn, horizon)
+            models = latest_models(conn)
+        if action:
+            panel = [row for row in panel if row.get("action") == action]
+        if service:
+            panel = [row for row in panel if row.get("service") == service]
+        result = summarize(panel, settings, horizon)
+        groups = result["groups"]
+        tested = {
+            name: group["p_adjusted"]
+            for name, group in groups.items()
+            if group.get("p_adjusted") is not None
+        }
+        looks = {"tested": len(tested), "min_adjusted": min(tested.values()) if tested else None}
+        selected = groups.get(group) or groups.get("momentum")
+        dot_rows = []
+        if selected:
+            for bucket in selected["buckets"]:
+                if bucket["n"] < max(min_n, result["thresholds"]["display"]):
+                    continue
+                dot_rows.append(
+                    {
+                        "label": bucket["label"],
+                        "n": bucket["n"],
+                        "tickers": bucket["tickers"],
+                        "hit_rate": bucket["hit_rate"],
+                        "ci_low": bucket["ci_low"],
+                        "ci_high": bucket["ci_high"],
+                        "promotable": bucket["tickers"] >= 4,
+                    }
+                )
+        base_rate = result["overall"]["hit_rate"] or 0.0
+        base_rate_50 = 0.5
+        return render(
+            request,
+            "outcomes.html",
+            result=result,
+            horizon=horizon,
+            horizons=settings.horizons,
+            groups=[name for name, item in result["groups"].items() if item["buckets"] and name != "year"],
+            selected_group=group if group in result["groups"] else "momentum",
+            filters={"action": action, "service": service, "min_n": min_n, "group": group},
+            flags=flags,
+            shadow=shadow,
+            models=models,
+            looks=looks,
+            dot_svg=charts.interval_dots(dot_rows, base_rate),
+            calibration_svg=charts.calibration(shadow.get("bands") or []),
+            base_line=base_rate,
+            base_50=base_rate_50,
+        )
+
+    # ---------- model ----------
+    @app.get("/model", response_class=HTMLResponse)
+    def model_page(request: Request, horizon: int | None = None) -> HTMLResponse:
+        horizon = horizon or settings.default_horizon
+        with session(settings.db_path) as conn:
+            models = latest_models(conn)
+            shadow = scorecard(conn, horizon)
+            artifact = load_model(conn, horizon)
+            flags = _data_flags(conn, settings)
+        folds = []
+        coefficients = []
+        if artifact:
+            folds = (artifact.get("metrics") or {}).get("fold_details") or []
+            coefficients = sorted(
+                (
+                    {"feature": name, "label": FEATURE_LABELS.get(name, name), "value": value}
+                    for name, value in artifact["coefficients"].items()
+                    if value
+                ),
+                key=lambda item: -abs(item["value"]),
+            )[:12]
+        return render(
+            request,
+            "model.html",
+            horizon=horizon,
+            horizons=settings.horizons,
+            models=models,
+            artifact=artifact,
+            shadow=shadow,
+            folds=folds,
+            coefficients=coefficients,
+            fold_svg=charts.fold_timeline(folds),
+            coefficient_svg=charts.waterfall(
+                [{"label": row["label"], "contribution": row["value"]} for row in coefficients],
+                width=470,
+                height=260,
+            ),
+            calibration_svg=charts.calibration(shadow.get("bands") or []),
+            flags=flags,
+        )
+
+    # ---------- pipeline ----------
+    @app.get("/pipeline", response_class=HTMLResponse)
+    def pipeline_page(request: Request) -> HTMLResponse:
+        with session(settings.db_path) as conn:
+            pipeline = pipeline_status(conn)
+            flags = _data_flags(conn, settings)
+            summary = _summary(conn, settings)
+            preflight = _preflight(conn, settings)
+            unpriceable_rows = unpriceable(conn)
+            no_call = [dict(row) for row in conn.execute(
+                "SELECT id, received_at, subject, sender FROM emails WHERE parsed <> 1"
+                " ORDER BY received_at DESC LIMIT 15"
+            ).fetchall()]
+            schedule_line = (
+                f'0 7 * * * cd {Path.cwd()} && ./scripts/weekly.sh'
+            )
+        return render(
+            request,
+            "pipeline.html",
+            pipeline=pipeline,
+            flags=flags,
+            summary=summary,
+            preflight=preflight,
+            unpriceable_rows=unpriceable_rows,
+            no_call=no_call,
+            schedule_line=schedule_line,
+            steps=pipeline["steps"],
+        )
+
+    @app.post("/pipeline/run/{step}")
+    def pipeline_run(step: str, request: Request) -> RedirectResponse:
+        _require_same_origin(request)
+        if step not in [*STEP_IDS, "all"]:
+            raise HTTPException(status_code=404, detail="unknown step")
+        try:
+            start_step(step, settings)
+            message = f"{step} started"
+        except PipelineBusy as exc:
+            message = str(exc)
+        return RedirectResponse(url=f"/pipeline?msg={quote(message)}", status_code=303)
+
+    @app.get("/api/pipeline/status")
+    def api_pipeline_status() -> JSONResponse:
+        with session(settings.db_path) as conn:
+            return JSONResponse(pipeline_status(conn))
+
+    # ---------- recommendations ----------
     @app.get("/recommendations", response_class=HTMLResponse)
     def recommendations(request: Request, service: str = "", action: str = "", q: str = "") -> HTMLResponse:
         sql = (
-            "SELECT r.*, f.entry_date, f.feature_json AS feature_json, l.alpha, l.beat"
+            "SELECT r.*, f.entry_date, f.feature_json, l.alpha, l.beat"
             " FROM recommendations r"
             " LEFT JOIN features f ON f.rec_id = r.id"
             " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = ?"
@@ -253,8 +455,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rows = [dict(row) for row in conn.execute(sql, args).fetchall()]
             services = [row[0] for row in conn.execute("SELECT DISTINCT service FROM recommendations").fetchall() if row[0]]
             actions = [row[0] for row in conn.execute("SELECT DISTINCT action FROM recommendations").fetchall() if row[0]]
+            decisions = {row["rec_id"]: dict(row) for row in conn.execute("SELECT * FROM decisions").fetchall()}
         for row in rows:
-            row["features"] = json.loads(row.get("feature_json") or "{}")
+            row["decision"] = decisions.get(row["id"])
         return render(
             request,
             "recommendations.html",
@@ -268,7 +471,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def recommendation(request: Request, rec_id: int) -> HTMLResponse:
         with session(settings.db_path) as conn:
             row = conn.execute(
-                "SELECT r.*, e.subject, e.sender, e.body, e.received_at, f.feature_json AS feature_json, f.entry_date"
+                "SELECT r.*, e.subject, e.sender, e.body, f.feature_json, f.entry_date"
                 " FROM recommendations r LEFT JOIN emails e ON e.id = r.email_id"
                 " LEFT JOIN features f ON f.rec_id = r.id WHERE r.id = ?",
                 (rec_id,),
@@ -283,71 +486,97 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             news = [dict(article) for article in conn.execute(
                 "SELECT * FROM news WHERE ticker = ? ORDER BY published_at DESC LIMIT 8", (item["ticker"],)
             ).fetchall()]
-            spark = _price_spark(conn, item["ticker"], item["entry_date"] or item["rec_date"])
-            try:
-                evidence = json.loads(item.get("evidence") or "[]")
-            except json.JSONDecodeError:
-                evidence = []
+            flags = _data_flags(conn, settings)
+            decisions_row = _decision(conn, rec_id)
+            comparables = nearest_calls(conn, rec_id, horizon=settings.default_horizon, k=5, same_service=True)
+            artifact = load_model(conn, settings.default_horizon)
+            contributions = []
+            probability = None
+            if artifact and item["features"]:
+                probability, raw = predict(artifact, item["features"])
+                contributions = [
+                    {
+                        "label": FEATURE_LABELS.get(entry["feature"], entry["feature"]),
+                        "contribution": entry["contribution"],
+                    }
+                    for entry in raw
+                ]
+            entry_date = item.get("entry_date") or item.get("rec_date")
+            start = datetime.fromisoformat(entry_date[:10]).date() - timedelta(days=120)
+            end = datetime.fromisoformat(entry_date[:10]).date() + timedelta(days=420)
+            bars = get_bars(conn, item["ticker"], start, end)
+            benchmark = get_bars(conn, settings.benchmark, start, end)
+            evidence = json.loads(item.get("evidence") or "[]")
         return render(
             request,
             "recommendation.html",
             item=item,
             labels=labels,
             news=news,
-            spark=spark,
             evidence=evidence,
-        )
-
-    @app.get("/ranking", response_class=HTMLResponse)
-    def ranking_page(request: Request, horizon: int | None = None) -> HTMLResponse:
-        with session(settings.db_path) as conn:
-            result = rank(conn, settings, horizon=horizon, limit=100)
-            flags = _data_flags(conn, settings)
-        return render(request, "ranking.html", result=result, flags=flags)
-
-    @app.get("/analysis", response_class=HTMLResponse)
-    def analysis_page(request: Request, horizon: int | None = None) -> HTMLResponse:
-        horizon = horizon or settings.default_horizon
-        with session(settings.db_path) as conn:
-            result = summarize_cached(conn, settings, horizon)
-            models = latest_models(conn)
-            flags = _data_flags(conn, settings)
-        return render(
-            request,
-            "analysis.html",
-            result=result,
-            models=models,
-            horizons=settings.horizons,
             flags=flags,
+            decision=decisions_row,
+            comparables=comparables,
+            contributions=contributions,
+            probability=probability,
+            waterfall_svg=charts.waterfall(contributions),
+            timeline_svg=charts.price_timeline(bars, entry_date, benchmark=benchmark),
         )
 
-    @app.get("/import", response_class=HTMLResponse)
-    def import_page(request: Request) -> HTMLResponse:
+    @app.post("/decisions/{rec_id}")
+    def record_decision(
+        rec_id: int,
+        request: Request,
+        action: str = Form("act"),
+        size_pct: str = Form(""),
+        fill_price: str = Form(""),
+        fill_shares: str = Form(""),
+        fill_date: str = Form(""),
+        note: str = Form(""),
+    ) -> RedirectResponse:
+        _require_same_origin(request)
+        if action not in {"act", "pass"}:
+            raise HTTPException(status_code=400, detail="action must be act or pass")
+
+        def number(value: str) -> float | None:
+            try:
+                return float(value) if value.strip() else None
+            except ValueError:
+                return None
+
         with session(settings.db_path) as conn:
-            summary = _summary(conn, settings)
-            unparsed = [dict(row) for row in conn.execute(
-                "SELECT id, received_at, subject, sender FROM emails WHERE parsed <> 1 ORDER BY received_at DESC LIMIT 10"
-            ).fetchall()]
-        return render(
-            request,
-            "import.html",
-            summary=summary,
-            unparsed=unparsed,
-            imap_ready=settings.imap_configured,
-            imap_host=settings.imap_host,
-            imap_user=settings.imap_user,
-            imap_folder=settings.imap_folder,
-            imap_search=settings.imap_search,
-        )
+            if conn.execute("SELECT 1 FROM recommendations WHERE id = ?", (rec_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="no such recommendation")
+            conn.execute(
+                "INSERT INTO decisions(rec_id, action, theoretical_size_pct, fill_price, fill_shares, fill_date, note, decided_at)"
+                " VALUES(?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(rec_id) DO UPDATE SET action=excluded.action,"
+                " theoretical_size_pct=excluded.theoretical_size_pct, fill_price=excluded.fill_price,"
+                " fill_shares=excluded.fill_shares, fill_date=excluded.fill_date, note=excluded.note,"
+                " decided_at=excluded.decided_at",
+                (
+                    rec_id,
+                    action,
+                    number(size_pct),
+                    number(fill_price),
+                    number(fill_shares),
+                    fill_date.strip() or None,
+                    note.strip() or None,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                ),
+            )
+            conn.commit()
+        target = request.headers.get("referer") or "/today"
+        return RedirectResponse(url=target, status_code=303)
 
+    # ---------- import (kept inside pipeline) ----------
     @app.post("/import/upload")
     async def import_upload(request: Request, file: UploadFile) -> RedirectResponse:
         _require_same_origin(request)
         limit = 50 * 1024 * 1024
-        # Read at most one byte past the limit; nothing larger reaches memory.
         raw = await file.read(limit + 1)
         if len(raw) > limit:
-            return RedirectResponse(url="/import?msg=Upload+refused%3A+larger+than+50+MB", status_code=303)
+            return RedirectResponse(url="/pipeline?msg=Upload+refused", status_code=303)
         name = (file.filename or "upload").lower()
         try:
             with session(settings.db_path) as conn:
@@ -356,14 +585,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 else:
                     temp = settings.data_dir / "uploads"
                     temp.mkdir(parents=True, exist_ok=True)
-                    # Path(...).name strips any directory component a client sent.
                     path = temp / (Path(file.filename or "upload.mbox").name or "upload.mbox")
                     path.write_bytes(raw)
                     stats = ingest_mbox(conn, path, settings)
-            message = f"Imported {name}: {json.dumps(stats, default=str)}"
+            message = f"Imported {file.filename}: {json.dumps(stats, default=str)}"
         except Exception as exc:
             message = f"Import failed: {exc}"
-        return RedirectResponse(url=f"/import?msg={quote(message)}", status_code=303)
+        return RedirectResponse(url=f"/pipeline?msg={quote(message)}", status_code=303)
 
     @app.post("/import/csv")
     def import_csv(request: Request, csv_text: str = Form("")) -> RedirectResponse:
@@ -374,17 +602,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             message = f"CSV rows: {json.dumps(stats)}"
         except Exception as exc:
             message = f"CSV import failed: {exc}"
-        return RedirectResponse(url=f"/import?msg={quote(message)}", status_code=303)
+        return RedirectResponse(url=f"/pipeline?msg={quote(message)}", status_code=303)
 
-    @app.post("/actions/{name}")
-    def run_action(name: str, request: Request) -> RedirectResponse:
+    # ---------- legacy redirects ----------
+    @app.get("/analysis", include_in_schema=False)
+    def legacy_analysis() -> RedirectResponse:
+        return RedirectResponse(url="/outcomes", status_code=307)
+
+    @app.get("/ranking", include_in_schema=False)
+    def legacy_ranking() -> RedirectResponse:
+        return RedirectResponse(url="/outcomes", status_code=307)
+
+    @app.get("/import", include_in_schema=False)
+    def legacy_import() -> RedirectResponse:
+        return RedirectResponse(url="/pipeline", status_code=307)
+
+    @app.post("/actions/{name}", include_in_schema=False)
+    def legacy_action(name: str, request: Request) -> RedirectResponse:
         _require_same_origin(request)
-        try:
-            message = _run_action(name, settings)
-        except Exception as exc:
-            message = f"{name} failed: {exc}"
-        return RedirectResponse(url=f"/?msg={quote(message)}", status_code=303)
+        return RedirectResponse(url="/pipeline", status_code=303)
 
+    # ---------- json ----------
     @app.get("/api/summary")
     def api_summary() -> JSONResponse:
         with session(settings.db_path) as conn:
@@ -406,51 +644,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session(settings.db_path) as conn:
             return JSONResponse(summarize_cached(conn, settings, horizon))
 
+    @app.get("/api/shadowbook")
+    def api_shadowbook(horizon: int | None = None) -> JSONResponse:
+        with session(settings.db_path) as conn:
+            result = scorecard(conn, horizon or settings.default_horizon)
+        result.pop("recent", None)
+        return JSONResponse(result)
+
     return app
-
-
-def _run_action(name: str, settings: Settings) -> str:
-    """Run one pipeline step; used by the dashboard's action buttons."""
-    if name == "sync":
-        with session(settings.db_path) as conn:
-            stats = sync_imap(conn, settings)
-        return f"IMAP sync: {json.dumps(stats)}"
-    if name == "reparse":
-        with session(settings.db_path) as conn:
-            stats = reprocess(conn, only_unparsed=True)
-        return f"Parser: {json.dumps(stats)}"
-    if name == "prices":
-        with session(settings.db_path) as conn:
-            recs = conn.execute("SELECT ticker, MIN(rec_date) AS first, MAX(rec_date) AS last FROM recommendations GROUP BY ticker").fetchall()
-            if not recs:
-                return "No recommendations to fetch prices for yet."
-            start = datetime.fromisoformat(min(row["first"] for row in recs)).date() - timedelta(days=420)
-            end = min(
-                datetime.fromisoformat(max(row["last"] for row in recs)).date()
-                + timedelta(days=int(max(settings.horizons) * 1.5)),
-                date.today(),
-            )
-            reports = ensure_many(conn, [row["ticker"] for row in recs] + [settings.benchmark], start, end, settings)
-        failed = [item.ticker for item in reports if item.error]
-        suffix = f" ({', '.join(failed)})" if failed else ""
-        return f"Prices: {len(reports) - len(failed)} ok, {len(failed)} failed{suffix}"
-    if name == "news":
-        with session(settings.db_path) as conn:
-            rows = conn.execute("SELECT DISTINCT ticker, company FROM recommendations WHERE status = 'open'").fetchall()
-            stats = fetch_many(conn, [(row["ticker"], row["company"]) for row in rows])
-        return f"News: {json.dumps(stats)}"
-    if name == "build":
-        with session(settings.db_path) as conn:
-            report = build_dataset(conn, settings)
-        return (
-            f"Features: {report.with_features}/{report.recommendations}; "
-            f"unpriceable: {len(report.unpriceable)}; refused synthetic: {len(report.synthetic)}"
-        )
-    if name == "train":
-        results = []
-        with session(settings.db_path) as conn:
-            for horizon in settings.horizons:
-                result = train(conn, settings, horizon)
-                results.append(f"{horizon}d: {'ok' if result.ok else result.reason}")
-        return "Models — " + "; ".join(results)
-    raise ValueError(f"unknown action {name}")

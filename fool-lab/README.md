@@ -25,6 +25,14 @@ If the answer is "not enough data to tell", the app says that instead of inventi
    evaluated walk-forward with a purge so no training label overlaps a test outcome.
 7. **Ranks** open recommendations by that score, shows the three features that moved it, and
    suggests a capped position size as a heuristic — clearly labelled as such.
+8. **Freezes predictions** when a call is first scored, records what you decided (with an optional
+   actual fill), and reports both in a shadow book that no retrain can rewrite.
+9. **Runs itself** from the Pipeline screen or a weekly cron job: sync, parse, prices, news, build,
+   retrain, score.
+
+Screens: **Today** (decision queue, pipeline rail), **Outcomes** (base rate, slice dot plot, looks
+counter, calibration), **Model** (folds, coefficients, shadow book), **Pipeline** (preflight, steps,
+failures, schedule), **Calls** (history). Dark theme ships with a header toggle.
 
 ## Quick start
 
@@ -36,8 +44,11 @@ python3 -m venv ../.venv
 cp .env.example .env              # fill in IMAP, or skip and use mbox/CSV
 
 ../.venv/bin/python -m foollab demo        # synthetic data, safe to explore
-../.venv/bin/python -m foollab serve       # http://127.0.0.1:8765
+../.venv/bin/python -m foollab serve       # http://127.0.0.1:8765/today
 ```
+
+The weekly job (also the *Run weekly* button) is `../.venv/bin/python -m foollab weekly`; add it to
+cron with the line the Pipeline page prints.
 
 The demo writes **synthetic** prices. The dashboard, priority page, and evidence page all flag them,
 and any conclusion from the demo is a conclusion about a random walk, not about the Motley Fool.
@@ -147,7 +158,7 @@ foollab/
   ranking.py         priority list, alpha bands, capped size heuristic
   web/               FastAPI app, Jinja templates, one stylesheet
   demo.py            synthetic dataset for exploration
-tests/               38 tests, including no-lookahead, purge, and ticker-cluster guarantees
+tests/               45 tests, including no-lookahead, purge, frozen-prediction, and ticker-cluster guarantees
 ```
 
 Storage is one SQLite file at `data/fool_lab.db`. Derived tables (`features`, `labels`, `runs`) can be

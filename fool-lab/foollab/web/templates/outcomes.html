@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}Outcomes · {{ app_name }}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Outcomes</h1>
+    <p class="lede">Does anything separate from the base rate? Everything here is a slice of your own history.</p>
+  </div>
+</div>
+
+<form class="filterbar" method="get" action="/outcomes">
+  <label>Horizon
+    <select name="horizon">
+      {% for value in horizons %}<option value="{{ value }}" {{ 'selected' if value == horizon else '' }}>{{ value }}d</option>{% endfor %}
+    </select>
+  </label>
+  <label>Slice
+    <select name="group">
+      {% for name in groups %}<option value="{{ name }}" {{ 'selected' if name == selected_group else '' }}>{{ name | replace('_', ' ') }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Action
+    <select name="action">
+      <option value="">all</option>
+      {% for value in ['buy', 'add', 'sell', 'trim'] %}<option value="{{ value }}" {{ 'selected' if value == filters.action else '' }}>{{ value }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Service
+    <input name="service" value="{{ filters.service }}" placeholder="all">
+  </label>
+  <label>Min n
+    <input name="min_n" value="{{ filters.min_n }}" inputmode="numeric" size="4">
+  </label>
+  <button class="btn" type="submit">Apply</button>
+</form>
+
+{% if flags.synthetic_used or flags.unpriceable or flags.benchmark_source == 'fred' %}
+<div class="banner">
+  <strong>Data note:</strong>
+  {% if flags.synthetic_used %}these numbers include {{ flags.synthetic_used }} synthetic tickers, so they are a
+  simulation.{% else %}{{ flags.synthetic_tickers }} synthetic tickers are excluded.{% endif %}
+  {{ flags.unpriceable }} unpriceable calls are excluded.
+  {% if flags.benchmark_source == 'fred' %}The benchmark is a FRED index level without dividends, so alpha is biased upward.{% endif %}
+</div>
+{% endif %}
+
+<div class="verdict {{ result.verdict.level }}">
+  <span class="eyebrow">{{ result.n }} completed · {{ result.censored }} still open</span>
+  <strong>{{ result.verdict.headline }}</strong>
+  <p>{{ result.verdict.detail }}</p>
+</div>
+
+<div class="grid">
+  <section class="card">
+    <h2>Base rate</h2>
+    <div class="hero-number">{{ result.overall.hit_rate | pct(0) if result.overall.hit_rate is not none else '—' }}</div>
+    <p class="muted">beat the index</p>
+    <div class="interval">
+      <span style="left: {{ (result.overall.base_rate_ci_low or 0) * 100 }}%; width: {{ ((result.overall.base_rate_ci_high or 1) - (result.overall.base_rate_ci_low or 0)) * 100 }}%"></span>
+      <i style="left: {{ (result.overall.hit_rate or 0) * 100 }}%"></i>
+      <b class="half"></b>
+    </div>
+    <p class="hint">
+      {{ result.overall.base_rate_ci_low | pct(0) }}–{{ result.overall.base_rate_ci_high | pct(0) }} ·
+      {{ result.overall.n }} outcomes · {{ result.overall.tickers }} tickers ·
+      vs 50%: <strong>{{ result.overall.vs_50 }}</strong>
+    </p>
+  </section>
+
+  <section class="card looks">
+    <h2>Looks examined</h2>
+    <div class="hero-number">{{ looks.tested }}</div>
+    <p class="muted">slice families tested at this horizon</p>
+    <p class="hint">
+      BH threshold {{ result.thresholds.fdr_q }} ·
+      strongest adjusted p = {{ '%.2f' % looks.min_adjusted if looks.min_adjusted is not none else '—' }} ·
+      {% if looks.min_adjusted is not none and looks.min_adjusted <= result.thresholds.fdr_q %}something cleared it{% else %}nothing cleared it{% endif %}
+    </p>
+    <p class="hint">Every filter above is another comparison. The count grows so the cost is visible.</p>
+  </section>
+</div>
+
+<div class="grid wide-left">
+  <section class="card">
+    <h2>Hit rate by slice — {{ selected_group | replace('_', ' ') }}</h2>
+    {{ dot_svg | safe }}
+    <details class="table-fallback">
+      <summary>Numbers</summary>
+      <table class="tight">
+        <thead><tr><th>Slice</th><th>n</th><th>Tickers</th><th>Hit rate</th><th>Interval</th><th>Mean alpha</th></tr></thead>
+        <tbody>
+        {% for bucket in result.groups[selected_group].buckets %}
+          {% if bucket.n >= result.thresholds.display %}
+          <tr>
+            <td>{{ bucket.label }}</td>
+            <td class="num">{{ bucket.n }}</td>
+            <td class="num">{{ bucket.tickers }}</td>
+            <td class="num">{{ bucket.hit_rate | pct(0) }}</td>
+            <td class="num">{{ bucket.ci_low | pct(0) }}–{{ bucket.ci_high | pct(0) }}</td>
+            <td class="num">{{ bucket.mean_alpha | pct }}</td>
+          </tr>
+          {% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    <p class="hint">Dashed line is the base rate. Rows with fewer than 4 tickers are never promoted.</p>
+  </section>
+
+  <aside class="rail">
+    <section class="card">
+      <h2>Frozen predictions</h2>
+      <p class="muted small">Scores recorded before the outcome was known.</p>
+      <div class="stat-row">
+        <div class="stat"><span>{{ shadow.n_resolved }}</span><label>resolved</label></div>
+        <div class="stat"><span>{{ shadow.hit_rate | pct(0) if shadow.hit_rate is not none else '—' }}</span><label>hit rate</label></div>
+        <div class="stat"><span>{{ shadow.mean_alpha | pct if shadow.mean_alpha is not none else '—' }}</span><label>mean alpha</label></div>
+      </div>
+      <p class="hint">
+        {% if shadow.n_resolved == 0 %}
+          Nothing resolved yet. Predictions freeze when a call first gets scored, so this fills in as horizons close.
+        {% else %}
+          Base rate in those bands: {{ shadow.base_rate | pct(0) }}. Brier {{ '%.3f' % shadow.brier if shadow.brier is not none else '—' }}.
+        {% endif %}
+      </p>
+      <p class="hint"><a href="/model">Model report →</a></p>
+    </section>
+
+    <section class="card">
+      <h2>Calibration</h2>
+      {{ calibration_svg | safe }}
+      <p class="hint">Predicted versus actual on resolved predictions; the diagonal is perfect calibration.</p>
+    </section>
+  </aside>
+</div>
+
+<section class="card">
+  <h2>By year — descriptive only</h2>
+  <p class="hint">Calendar slices are never tested or promoted; they exist to show drift, not to be mined.</p>
+  <table class="tight">
+    <thead><tr><th>Year</th><th>n</th><th>Hit rate</th><th>Mean alpha</th></tr></thead>
+    <tbody>
+    {% for bucket in result.groups.year.buckets %}
+      <tr><td>{{ bucket.key }}</td><td class="num">{{ bucket.n }}</td>
+      <td class="num">{{ bucket.hit_rate | pct(0) }}</td><td class="num">{{ bucket.mean_alpha | pct }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% endblock %}

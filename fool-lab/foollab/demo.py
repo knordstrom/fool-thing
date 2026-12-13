@@ -18,6 +18,7 @@ from .dataset import build_dataset
 from .market.providers import SyntheticProvider
 from .market.store import upsert_bars
 from .model import train
+from .ranking import rank
 
 DEMO_TICKERS = [
     ("AAPL", "Apple"),
@@ -93,7 +94,33 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
     for horizon in demo_settings.horizons:
         result = train(conn, demo_settings, horizon)
         trained[str(horizon)] = {"ok": result.ok, "n": result.n, "reason": result.reason}
+    # Recent pipeline runs and a couple of no-call emails, so the demo shows
+    # what a live installation looks like rather than an empty rail.
+    for offset, step in enumerate(["sync", "parse", "prices", "news", "build", "train", "rank"]):
+        when = (datetime.now(tz=UTC) - timedelta(minutes=60 - offset * 7)).isoformat(timespec="seconds")
+        conn.execute(
+            "INSERT INTO pipeline_runs(step, started_at, finished_at, status, counts) VALUES(?,?,?, 'ok', ?)",
+            (step, when, when, "{}"),
+        )
+    for index in range(2):
+        conn.execute(
+            "INSERT INTO emails(message_id, received_at, sender, subject, body, source, parsed, created_at)"
+            " VALUES(?,?,?,?,?, 'demo', 2, ?)",
+            (
+                f"<demo-{index}@fool.com>",
+                (today - timedelta(days=3 + index * 4)).isoformat(),
+                "fool@fool.com",
+                "Motley Fool Weekly News: What to Watch",
+                "A newsletter with no call in it.",
+                now,
+            ),
+        )
+
+    # Freeze predictions for the open calls so the shadow book has content.
+    frozen = rank(conn, demo_settings, horizon=demo_settings.default_horizon, limit=500)
+
     return {
+        "predictions": frozen["total_open"],
         "recommendations": len(rows),
         "tickers": len(DEMO_TICKERS) + 1,
         "dataset": report.as_dict(),

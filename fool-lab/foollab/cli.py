@@ -31,6 +31,7 @@ from .ingest.mbox_import import ingest_mbox
 from .market.store import ensure_many
 from .model import train as train_model
 from .news import fetch_many
+from .pipeline import run_all
 from .ranking import rank
 
 
@@ -163,6 +164,13 @@ def cmd_serve(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_weekly(args, settings: Settings) -> int:
+    """Sync, rebuild, retrain, and re-score in one recorded run."""
+    stats = run_all(settings)
+    _print_json(stats)
+    return 0
+
+
 def cmd_version(args, settings: Settings) -> int:
     print(__version__)
     return 0
@@ -186,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("init", help="create the database").set_defaults(func=cmd_init)
     sub.add_parser("version", help="print the version").set_defaults(func=cmd_version)
+    sub.add_parser("weekly", help="sync, rebuild, retrain, and re-score").set_defaults(func=cmd_weekly)
 
     p = sub.add_parser("sync", help="pull new mail over IMAP")
     p.add_argument("--limit", type=int, default=2000)

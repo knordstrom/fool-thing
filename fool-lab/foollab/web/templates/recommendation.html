@@ -1,17 +1,15 @@
 {% extends "base.html" %}
 {% block title %}{{ item.ticker }} · {{ app_name }}{% endblock %}
 {% block content %}
-<p class="crumbs"><a href="/recommendations">Recommendations</a> / {{ item.ticker }}</p>
+<p class="crumbs"><a href="/recommendations">Calls</a> / {{ item.ticker }}</p>
 
 <header class="rec-head">
   <div>
     <h1>{{ item.ticker }} <span class="muted">{{ item.company or '' }}</span></h1>
     <p>
       <span class="pill {{ item.action }}">{{ item.action }}</span>
-      {{ item.rec_date }}
-      · {{ item.service or 'unknown service' }}
-      · {{ item.analyst or 'unknown analyst' }}
-      · parser confidence {{ item.confidence | pct(0) }}
+      {{ item.rec_date }} · {{ item.service or 'unknown service' }} ·
+      {{ item.analyst or 'unknown analyst' }} · parser confidence {{ item.confidence | pct(0) }}
     </p>
   </div>
   <div class="entry">
@@ -21,22 +19,39 @@
   </div>
 </header>
 
-{% if spark %}
-<section class="card">{{ spark | safe }}<p class="hint">Adjusted close around the recommendation; dashed line marks entry.</p></section>
-{% else %}
-<p class="warn">No price history for this ticker yet. Run <em>Fetch prices</em> on the dashboard.</p>
+{% if flags.synthetic_used or flags.unpriceable %}
+<div class="banner"><strong>Data note:</strong> synthetic or unpriceable history affects the figures on this page.</div>
 {% endif %}
+
+<div class="grid wide-left">
+  <section class="card">
+    <h2>Outcome so far</h2>
+    {{ timeline_svg | safe }}
+    <p class="hint">Adjusted close (blue) versus the benchmark rebased to entry (dashed). Entry marked in amber.</p>
+  </section>
+
+  <aside class="card">
+    <h2>Why this score</h2>
+    {% if probability is not none %}
+      <p><span class="hero-small">{{ probability | pct(0) }}</span> <span class="muted">model score, directional</span></p>
+      {{ waterfall_svg | safe }}
+      <p class="hint">Bars are contributions to the logit in standardised units.</p>
+    {% else %}
+      <p class="empty">No model for this horizon, so there is no score to explain.</p>
+    {% endif %}
+  </aside>
+</div>
 
 <div class="grid">
   <section class="card">
-    <h2>Outcomes</h2>
+    <h2>Horizons</h2>
     {% if labels %}
     <table class="tight">
-      <thead><tr><th>Horizon</th><th>Return</th><th>Benchmark</th><th>Alpha</th><th>Worst drawdown</th><th></th></tr></thead>
+      <thead><tr><th>Horizon</th><th>Return</th><th>Benchmark</th><th>Alpha</th><th>Drawdown</th><th>Result</th></tr></thead>
       <tbody>
       {% for label in labels %}
         <tr>
-          <td>{{ label.horizon_days }} days</td>
+          <td>{{ label.horizon_days }}d</td>
           <td class="num">{{ label.fwd_return | pct }}</td>
           <td class="num">{{ label.benchmark_return | pct }}</td>
           <td class="num"><span class="{{ 'good' if label.alpha and label.alpha > 0 else 'bad' }}">{{ label.alpha | pct }}</span></td>
@@ -47,19 +62,25 @@
       </tbody>
     </table>
     {% else %}
-      <p class="empty">The holding windows are not complete yet, or prices are missing.</p>
+      <p class="empty">No holding window has closed yet.</p>
     {% endif %}
   </section>
 
   <section class="card">
-    <h2>Features at entry</h2>
-    <p class="hint">Computed only from data before the entry date.</p>
-    <table class="tight kv">
+    <h2>Comparables</h2>
+    <p class="hint">Nearest historical calls by standardised features, same service only.</p>
+    <table class="tight">
+      <thead><tr><th>Ticker</th><th>Date</th><th>Alpha</th><th>Distance</th></tr></thead>
       <tbody>
-      {% for name, value in item.features.items() %}
-        {% if name not in ('entry_price', 'bench_entry') %}
-        <tr><th>{{ name }}</th><td class="num">{{ '%.3f' % value if value is not none else '—' }}</td></tr>
-        {% endif %}
+      {% for row in comparables %}
+        <tr>
+          <td><a href="/recommendations/{{ row.rec_id }}">{{ row.ticker }}</a></td>
+          <td>{{ row.rec_date }}</td>
+          <td class="num"><span class="{{ 'good' if row.alpha > 0 else 'bad' }}">{{ row.alpha | pct }}</span></td>
+          <td class="num muted">{{ row.distance }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="empty">No comparable history yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -67,7 +88,47 @@
 </div>
 
 <section class="card">
-  <h2>Why the parser believed this</h2>
+  <h2>Decision</h2>
+  {% if decision %}
+    <p>
+      <span class="badge {{ decision.action }}">{{ decision.action }}</span>
+      {{ decision.decided_at[:10] }}
+      {% if decision.theoretical_size_pct %} · theoretical size {{ decision.theoretical_size_pct }}%{% endif %}
+      {% if decision.fill_price %} · actual fill {{ decision.fill_price | money }}{% endif %}
+      {% if decision.fill_shares %} × {{ decision.fill_shares }}{% endif %}
+      {% if decision.fill_date %} on {{ decision.fill_date }}{% endif %}
+    </p>
+    {% if decision.note %}<p class="muted">“{{ decision.note }}”</p>{% endif %}
+  {% endif %}
+  <form class="decision-form" method="post" action="/decisions/{{ item.id }}">
+    <label>Action
+      <select name="action">
+        <option value="act" {{ 'selected' if decision and decision.action == 'act' else '' }}>Act</option>
+        <option value="pass" {{ 'selected' if decision and decision.action == 'pass' else '' }}>Pass</option>
+      </select>
+    </label>
+    <label>Theoretical size %
+      <input name="size_pct" inputmode="decimal" value="{{ decision.theoretical_size_pct if decision and decision.theoretical_size_pct is not none else '' }}" placeholder="from the model">
+    </label>
+    <label>Actual fill price
+      <input name="fill_price" inputmode="decimal" value="{{ decision.fill_price if decision and decision.fill_price is not none else '' }}" placeholder="optional">
+    </label>
+    <label>Shares
+      <input name="fill_shares" inputmode="decimal" value="{{ decision.fill_shares if decision and decision.fill_shares is not none else '' }}" placeholder="optional">
+    </label>
+    <label>Fill date
+      <input name="fill_date" type="date" value="{{ decision.fill_date if decision and decision.fill_date else '' }}">
+    </label>
+    <label>Note
+      <input name="note" value="{{ decision.note or '' if decision else '' }}" placeholder="why">
+    </label>
+    <button class="btn primary" type="submit">Save decision</button>
+  </form>
+  <p class="hint">Saving freezes the current score against this call. Later models never rewrite it.</p>
+</section>
+
+<section class="card">
+  <h2>Parser evidence</h2>
   {% if evidence %}
     <ul class="evidence">
     {% for ev in evidence %}<li><code>{{ ev.kind }}</code> {{ ev.detail }}</li>{% endfor %}
@@ -89,9 +150,7 @@
   <ul class="news">
   {% for article in news %}
     <li>
-      <span class="sent {{ 'good' if (article.sentiment or 0) > 0 else ('bad' if (article.sentiment or 0) < 0 else '') }}">
-        {{ '%.2f' % (article.sentiment or 0) }}
-      </span>
+      <span class="sent {{ 'good' if (article.sentiment or 0) > 0 else ('bad' if (article.sentiment or 0) < 0 else '') }}">{{ '%.2f' % (article.sentiment or 0) }}</span>
       {{ article.published_at }}
       {% if article.url %}<a href="{{ article.url | safe_url }}" rel="noopener noreferrer">{{ article.title }}</a>{% else %}{{ article.title }}{% endif %}
     </li>

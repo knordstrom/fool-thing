@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Today · {{ app_name }}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Today</h1>
+    <p class="lede">Open calls, ranked. Every score carries its caveat; sizes disappear when the score is not calibrated.</p>
+  </div>
+</div>
+
+<div class="chips">
+  {% if pipeline.active %}
+    <span class="chip warn">running: {{ pipeline.active.step }}</span>
+  {% else %}
+    <span class="chip ok">pipeline idle</span>
+  {% endif %}
+  {% for step in pipeline.steps if step.last and step.last.status == 'failed' %}
+    <span class="chip warn">{{ step.label }} failed</span>
+  {% endfor %}
+  {% if flags.synthetic_used %}
+    <span class="chip warn">{{ flags.synthetic_used }} synthetic tickers in these numbers</span>
+  {% endif %}
+  {% if flags.unpriceable %}
+    <span class="chip warn">{{ flags.unpriceable }} unpriceable calls</span>
+  {% endif %}
+  {% if not ranking.model.available %}
+    <span class="chip warn">no model for {{ summary.horizon }}d</span>
+  {% endif %}
+</div>
+
+<div class="grid wide-left">
+  <section class="card">
+    <div class="card-head">
+      <h2>Decision queue</h2>
+      <span class="hint">{{ ranking.total_open }} open · {{ ranking.decisions_logged }} decided</span>
+    </div>
+
+    {% if ranking["items"] %}
+    <table class="queue">
+      <thead>
+        <tr><th>Ticker</th><th>Call</th><th>Score</th><th>Band alpha</th><th>Size</th><th>Decision</th></tr>
+      </thead>
+      <tbody>
+      {% for item in ranking["items"] %}
+        <tr>
+          <td>
+            <a class="ticker" href="/recommendations/{{ item.rec_id }}">{{ item.ticker }}</a>
+            <div class="muted small">{{ item.company or '' }}</div>
+          </td>
+          <td>
+            <span class="pill {{ item.action }}">{{ item.action }}</span>
+            <div class="muted small nowrap">{{ item.rec_date }}</div>
+          </td>
+          <td class="num">
+            <span class="glyph {{ 'filled' if ranking.calibration_ok else 'hollow' }}"
+                  title="filled = mean prediction within 15 points of the test base rate"></span>
+            {{ item.probability | pct(0) if item.probability is not none else '—' }}
+            {% if item.reasons %}<div class="muted small">{{ item.reasons[0].text }}</div>{% endif %}
+          </td>
+          <td class="num">
+            {% if item.expected_alpha is not none %}
+              {{ item.expected_alpha | pct }}
+              {% if item.expected_alpha_band %}
+                <div class="muted small">n={{ item.expected_alpha_band.n }} ·
+                  {{ item.expected_alpha_band.alpha_ci_low | pct(0) }}–{{ item.expected_alpha_band.alpha_ci_high | pct(0) }}</div>
+              {% endif %}
+            {% else %}—{% endif %}
+          </td>
+          <td class="num">
+            {% if item.suggested_pct is not none %}{{ item.suggested_pct }}%{% else %}
+              <span class="muted small" title="{{ item.size_note or 'no size' }}">withheld</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if item.decision %}
+              <span class="badge {{ item.decision.action }}">{{ item.decision.action }}</span>
+              {% if item.decision.fill_price %}<div class="muted small">fill {{ item.decision.fill_price | money }}</div>{% endif %}
+            {% else %}
+              <details class="inline-form">
+                <summary>Log</summary>
+                <form method="post" action="/decisions/{{ item.rec_id }}">
+                  <label>Action
+                    <select name="action">
+                      <option value="act">Act</option>
+                      <option value="pass">Pass</option>
+                    </select>
+                  </label>
+                  <label>Size % <input name="size_pct" inputmode="decimal" placeholder="{{ item.suggested_pct or '' }}"></label>
+                  <label>Fill price <input name="fill_price" inputmode="decimal" placeholder="optional"></label>
+                  <label>Shares <input name="fill_shares" inputmode="decimal" placeholder="optional"></label>
+                  <label>Fill date <input name="fill_date" type="date"></label>
+                  <label>Note <input name="note" placeholder="why"></label>
+                  <button class="btn primary small" type="submit">Save</button>
+                </form>
+              </details>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="empty">No open buy recommendations. Import history on the <a href="/pipeline">Pipeline</a> page, or wait for the next email.</p>
+    {% endif %}
+  </section>
+
+  <aside class="rail">
+    <section class="card">
+      <div class="card-head"><h2>Pipeline</h2>
+        <form method="post" action="/pipeline/run/all">
+          <button class="btn primary small" type="submit" {{ 'disabled' if pipeline.busy }}>Run weekly</button>
+        </form>
+      </div>
+      <ul class="steps">
+        {% for step in pipeline.steps %}
+        <li class="step {{ step.last.status if step.last else 'never' }}">
+          <span class="dot"></span>
+          <span class="step-label">{{ step.label }}</span>
+          <span class="muted small">
+            {% if step.last %}{{ step.last.finished_at | shorttime if step.last.status != 'running' else 'running' }}{% else %}never{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="hint"><a href="/pipeline">Open Pipeline →</a></p>
+    </section>
+
+    <section class="card">
+      <h2>This month</h2>
+      {{ funnel_svg | safe }}
+      <p class="hint">{{ verdict.headline }}</p>
+    </section>
+  </aside>
+</div>
+
+{% endblock %}

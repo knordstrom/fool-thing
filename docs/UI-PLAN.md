@@ -1,8 +1,22 @@
 # Fool Lab — UI plan
 
-Status: proposal, not implemented. Scope: the browser UI for visualising analysis outcomes and for
-running the pipeline on new recommendations. Backend and statistics are out of scope except where a
-screen needs data the app does not store yet.
+Status: **implemented** (screens, decisions, pipeline runner, dark theme). Scope: the browser UI for
+visualising analysis outcomes and for running the pipeline on new recommendations.
+
+Implemented with these answers to the open questions:
+
+1. Decisions record `act`/`pass` **plus optional actual fill** (price, shares, date), and the shadow book
+   compares fill with the theoretical entry (mean slippage).
+2. The weekly job **retrains** as well as syncing, building, and scoring (`foollab weekly`, exposed as
+   *Run weekly* on Today and Pipeline).
+3. Comparables are restricted to the **same service**, falling back to all services only when the
+   service has no labelled history.
+4. **Dark theme** ships with a toggle in the header, a `?theme=dark` override for sharing, and system
+   preference as the default.
+
+Deviations from the sketch below: the pipeline log is polled from the run record rather than streamed
+line by line; the coverage calendar is not built (the Pipeline page lists failures instead); charts are
+server-rendered SVG rather than JS-driven.
 
 ## 1. What the UI is for
 

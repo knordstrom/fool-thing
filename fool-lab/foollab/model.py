@@ -114,7 +114,7 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
         "alpha_bands": _alpha_bands(rows_sorted, predictions),
     }
 
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model', ?, ?, ?, ?)",
         (
             artifact["created_at"],
@@ -123,6 +123,10 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
             json.dumps(artifact),
         ),
     )
+    # The artifact needs its own row id so a frozen prediction can point at the
+    # exact model that produced it.
+    artifact["run_id"] = int(cursor.lastrowid)
+    conn.execute("UPDATE runs SET artifact = ? WHERE id = ?", (json.dumps(artifact), artifact["run_id"]))
     conn.commit()
     return TrainResult(ok=True, horizon=horizon, n=len(rows), metrics=metrics, artifact=artifact)
 

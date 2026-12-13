@@ -8,7 +8,8 @@ Research tooling for Motley Fool recommendations — and the agent presets used 
 |---|---|
 | [`fool-lab/`](fool-lab/README.md) | The application: reads Stock Advisor recommendations from email, labels them with forward returns against a benchmark, tests which slices of history actually separate from the base rate, and ranks open calls. |
 | [`loop-preset/`](loop-preset/README.md) | A DeepSeek Harness bundle declaring a gated plan → code → commit → review loop, with planner, coder, committer, and reviewer presets. Used to build and audit the app. |
-| [`docs/UI-PLAN.md`](docs/UI-PLAN.md) | Plan for the next UI: decision queue, evidence explorer, model report, pipeline runner, and a forward-testing shadow book, with wireframes. |
+| [`docs/UI-PLAN.md`](docs/UI-PLAN.md) | UI plan and wireframes, now implemented: decision queue, evidence explorer, model report, pipeline runner, forward-testing shadow book. |
+| [`docs/screenshots/`](docs/screenshots/) | Screenshots of the five screens, light and dark, with demo data. |
 
 ## Fool Lab in one paragraph
 
@@ -24,8 +25,12 @@ cd fool-lab
 python3 -m venv ../.venv && ../.venv/bin/pip install -r requirements.txt
 cp .env.example .env               # IMAP app password, or skip and use mbox/CSV
 ../.venv/bin/python -m foollab demo
-../.venv/bin/python -m foollab serve    # http://127.0.0.1:8765
+../.venv/bin/python -m foollab serve    # http://127.0.0.1:8765/today
 ```
+
+Screens: **Today** (what needs a decision), **Outcomes** (does anything beat the base rate),
+**Model** (walk-forward evidence and the shadow book), **Pipeline** (run the steps, see failures),
+**Calls** (history). A header toggle switches light and dark; `?theme=dark` forces one for a link.
 
 Full documentation, including the data-quality rules and known gaps, is in
 [`fool-lab/README.md`](fool-lab/README.md). Run the suite with:

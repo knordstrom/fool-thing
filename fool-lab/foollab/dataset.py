@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from .config import Settings
 from .market.features import Bars, compute_features
@@ -198,6 +198,14 @@ def build_dataset(
                 peak = max(peak, value)
                 if peak > 0:
                     worst = min(worst, value / peak - 1.0)
+            # Resolve the frozen prediction for this horizon exactly once. The
+            # probability is never rewritten; only the outcome is attached.
+            conn.execute(
+                "UPDATE predictions SET outcome_alpha = COALESCE(outcome_alpha, ?),"
+                " resolved_at = COALESCE(resolved_at, ?)"
+                " WHERE rec_id = ? AND horizon_days = ?",
+                (alpha, datetime.now(tz=UTC).isoformat(timespec="seconds"), rec_id, horizon),
+            )
             conn.execute(
                 "INSERT INTO labels(rec_id, horizon_days, entry_date, exit_date, fwd_return, benchmark_return,"
                 " alpha, beat, max_drawdown) VALUES(?,?,?,?,?,?,?,?,?)"

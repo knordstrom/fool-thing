@@ -12,6 +12,8 @@ calibration gap beside it so the number is read with the right amount of trust.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from datetime import UTC, datetime
 
@@ -40,6 +42,47 @@ FEATURE_LABELS = {
     "recs_last_30d": "recommendations in the last 30 days",
     "entry_price": "entry price",
 }
+
+
+def features_hash(features: dict) -> str:
+    """Stable digest of the feature vector that produced a prediction."""
+    payload = {name: features.get(name) for name in sorted(features)}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def freeze_prediction(conn: sqlite3.Connection, model: dict, horizon: int, row: dict, probability: float, expected: float | None) -> None:
+    """Record the score once, the first time this model sees this call.
+
+    INSERT OR IGNORE with the (rec_id, horizon, model_run_id) key means a re-run
+    of ranking never rewrites an earlier probability.
+    """
+    run_id = model.get("run_id")
+    if run_id is None:
+        return
+    metrics = model.get("metrics") or {}
+    conn.execute(
+        "INSERT OR IGNORE INTO predictions(rec_id, horizon_days, model_run_id, probability,"
+        " expected_alpha, base_rate, calibration_gap, features_hash, created_at)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        (
+            row["rec_id"],
+            horizon,
+            int(run_id),
+            float(probability),
+            expected,
+            metrics.get("base_rate_test"),
+            metrics.get("calibration_gap"),
+            features_hash(row["features"]),
+            datetime.now(tz=UTC).isoformat(timespec="seconds"),
+        ),
+    )
+
+
+def _decisions(conn: sqlite3.Connection) -> dict[int, dict]:
+    return {
+        int(row["rec_id"]): dict(row)
+        for row in conn.execute("SELECT * FROM decisions").fetchall()
+    }
 
 
 def _nearest_band(probability: float, bands: list[dict]) -> dict | None:
@@ -87,6 +130,7 @@ def rank(
         )
 
     items = []
+    decisions = _decisions(conn)
     for row in open_rows:
         probability = None
         reasons = []
@@ -106,6 +150,8 @@ def rank(
                     }
                 )
         expected = band["mean_alpha"] if band else None
+        if model and probability is not None:
+            freeze_prediction(conn, model, horizon, row, probability, expected)
         baseline = base_rate if base_rate is not None else 0.5
         edge = None if probability is None or size_note else max(0.0, probability - baseline)
         score = None
@@ -129,10 +175,12 @@ def rank(
                 "size_note": size_note,
                 "reasons": reasons,
                 "features": row["features"],
+                "decision": decisions.get(int(row["rec_id"])),
             }
         )
 
     items.sort(key=lambda item: -(item["score"] or 0))
+    conn.commit()
     return {
         "generated_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "horizon": horizon,
@@ -144,7 +192,10 @@ def rank(
         },
         "base_rate": base_rate,
         "size_note": size_note,
+        "calibration_gap": calibration_gap,
+        "calibration_ok": bool(model and metrics.get("n_test") and calibration_gap is not None and abs(calibration_gap) <= 0.15),
         "bands": bands,
         "items": items[:limit],
         "total_open": len(items),
+        "decisions_logged": len([item for item in items if item["decision"]]),
     }

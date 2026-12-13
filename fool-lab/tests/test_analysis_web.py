@@ -49,10 +49,21 @@ def test_web_pages_render(conn, settings):
 
     train(conn, settings, 252, minimum=20)
     client = TestClient(create_app(settings))
-    for path in ["/", "/recommendations", "/ranking", "/analysis", "/import", "/api/summary"]:
+    for path in [
+        "/today",
+        "/recommendations",
+        "/outcomes",
+        "/model",
+        "/pipeline",
+        "/api/summary",
+        "/api/shadowbook",
+    ]:
         response = client.get(path)
         assert response.status_code == 200, path
     rec_id = conn.execute("SELECT id FROM recommendations LIMIT 1").fetchone()[0]
     assert client.get(f"/recommendations/{rec_id}").status_code == 200
     assert client.get("/recommendations/999999").status_code == 200
     assert client.get("/api/ranking").status_code == 200
+    assert client.get("/api/pipeline/status").status_code == 200
+    # Legacy routes redirect rather than 404.
+    assert client.get("/analysis", follow_redirects=False).status_code == 307

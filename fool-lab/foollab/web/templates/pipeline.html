@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Pipeline · {{ app_name }}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Pipeline</h1>
+    <p class="lede">Run the steps, see what failed, and know how old the data is.</p>
+  </div>
+  <form method="post" action="/pipeline/run/all">
+    <button class="btn primary" type="submit" {{ 'disabled' if pipeline.busy }}>Run weekly (all steps)</button>
+  </form>
+</div>
+
+{% if flags.synthetic_used or flags.unpriceable or flags.benchmark_source == 'fred' %}
+<div class="banner">
+  <strong>Data quality:</strong>
+  {% if flags.synthetic_used %}{{ flags.synthetic_used }} synthetic tickers are inside the current numbers.{% else %}{{ flags.synthetic_tickers }} synthetic tickers are excluded.{% endif %}
+  {{ flags.unpriceable }} unpriceable calls. Benchmark source: {{ flags.benchmark_source or 'unknown' }}{% if flags.benchmark_source == 'fred' %} (index level, no dividends — alpha is biased upward){% endif %}.
+</div>
+{% endif %}
+
+<div class="preflight">
+  {% for item in preflight %}
+  <div class="chip-card {{ item.tone }}">
+    <span>{{ item.label }}</span>
+    <strong>{{ (item.value | shorttime) if item.label == 'model age' and item.value else (item.value if item.value is not none else '—') }}</strong>
+    <small>{{ item.detail }}</small>
+  </div>
+  {% endfor %}
+</div>
+
+<section class="card">
+  <h2>Steps</h2>
+  <table class="steps-table">
+    <thead><tr><th>Step</th><th>Status</th><th>Last run</th><th>Result</th><th></th></tr></thead>
+    <tbody>
+    {% for step in steps %}
+      <tr>
+        <td><strong>{{ step.label }}</strong><div class="muted small">{{ step.detail }}</div></td>
+        <td>
+          {% if step.last %}
+            <span class="badge {{ step.last.status }}">{{ step.last.status }}</span>
+          {% else %}<span class="badge">never</span>{% endif %}
+        </td>
+        <td class="num small">{{ step.last.started_at | shorttime if step.last else '—' }}</td>
+        <td class="small">
+          {% if step.last and step.last.counts and step.last.counts not in ('{}', 'null') %}<code>{{ step.last.counts[:160] }}</code>{% endif %}
+          {% if step.last and step.last.error %}<div class="bad">{{ step.last.error }}</div>{% endif %}
+        </td>
+        <td>
+          <form method="post" action="/pipeline/run/{{ step.id }}">
+            <button class="btn small" type="submit" {{ 'disabled' if pipeline.busy }}>Run</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div class="grid">
+  <section class="card">
+    <h2>Import</h2>
+    <form method="post" action="/import/upload" enctype="multipart/form-data">
+      <input type="file" name="file" accept=".mbox,.mbx,.eml,.csv,.txt" required>
+      <button class="btn" type="submit">Import mbox or CSV</button>
+    </form>
+    <form method="post" action="/import/csv" class="stack">
+      <textarea name="csv_text" rows="5" placeholder="date,ticker,action,company,service,analyst
+2024-04-11,SHOP,buy,Shopify,stock_advisor,David Gardner"></textarea>
+      <button class="btn" type="submit">Import pasted rows</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Scheduled job</h2>
+    <p class="hint">The weekly run syncs, rebuilds, retrains, and re-scores. Add this line with <code>crontab -e</code>:</p>
+    <pre class="code">{{ schedule_line }}</pre>
+    <p class="hint">Retraining is part of the job; it can also be run manually above. A retrain changes every score, which is why predictions already frozen are never rewritten.</p>
+  </section>
+</div>
+
+{% if unpriceable_rows %}
+<section class="card">
+  <h2>Unpriceable calls</h2>
+  <p class="hint">Kept, counted, and excluded from statistics — never dropped, because dropping them is how survivorship bias starts.</p>
+  <table class="tight">
+    <thead><tr><th>Ticker</th><th>Call date</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for row in unpriceable_rows %}
+      <tr><td><a href="/recommendations/{{ row.id }}">{{ row.ticker }}</a></td><td>{{ row.rec_date }}</td><td>{{ row.status }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% if no_call %}
+<section class="card">
+  <h2>Emails with no call</h2>
+  <p class="hint">Newsletters belong here. If a real recommendation is hiding in one, add a pattern in <code>foollab/parser.py</code> and re-run Parse.</p>
+  <table class="tight">
+    <thead><tr><th>Received</th><th>From</th><th>Subject</th></tr></thead>
+    <tbody>
+    {% for row in no_call %}
+      <tr><td>{{ row.received_at }}</td><td>{{ row.sender or '' }}</td><td>{{ row.subject or '' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% endblock %}
