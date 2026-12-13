@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Vault · {{ app_name }}{% endblock %}
+{% block content %}
+
+<div class="page-head">
+  <div>
+    <h1>Vault</h1>
+    <p class="lede">IMAP credentials, encrypted at rest. The mail client reads them from here.</p>
+  </div>
+</div>
+
+{% if msg %}<div class="banner">{{ msg }}</div>{% endif %}
+
+<section class="card">
+  <h2>Status</h2>
+  {% if ready %}
+    <p><span class="badge ok">configured</span> {% if info %}via {{ info.source }}{% endif %}</p>
+    {% if info %}
+    <table class="kv">
+      <tbody>
+        <tr><th>Host</th><td>{{ info.host }}</td></tr>
+        <tr><th>Port</th><td>{{ info.port }}</td></tr>
+        <tr><th>User</th><td>{{ info.user }}</td></tr>
+        <tr><th>Folder</th><td>{{ info.folder }}</td></tr>
+        <tr><th>Search</th><td><code>{{ info.search }}</code></td></tr>
+        <tr><th>SSL</th><td>{{ 'yes' if info.ssl else 'no' }}</td></tr>
+        <tr><th>Password</th><td>{{ 'stored, never displayed' if info.password_set else 'not set' }}</td></tr>
+      </tbody>
+    </table>
+    {% endif %}
+  {% else %}
+    <p><span class="badge warn">not configured</span> Sync fails until credentials are added below.</p>
+  {% endif %}
+  <p class="muted small">
+    Key: {% if key_env %}from <code>FOOL_LAB_VAULT_KEY</code>{% else %}<code>{{ key_path }}</code>, readable only by your user{% endif %}.
+    Back the key up with the database; without it the stored password cannot be decrypted.
+  </p>
+</section>
+
+<section class="card">
+  <h2>{% if info and info.source == 'vault' %}Update credentials{% else %}Add credentials{% endif %}</h2>
+  <form method="post" action="/vault/imap" class="stack">
+    <label>Host <input name="host" value="{{ info.host if info else 'imap.gmail.com' }}" required></label>
+    <label>Port <input name="port" type="number" min="1" max="65535" value="{{ info.port if info else 993 }}" required></label>
+    <label>User <input name="user" value="{{ info.user if info else '' }}" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="new-password"
+      placeholder="{{ 'leave blank to keep the saved password' if info and info.password_set else 'app password' }}"></label>
+    <label>Folder <input name="folder" value="{{ info.folder if info else 'INBOX' }}"></label>
+    <label>IMAP search <input name="search" value="{{ info.search if info else 'FROM &quot;fool.com&quot;' }}"></label>
+    <label class="checkbox-row"><input type="checkbox" name="ssl" {{ 'checked' if not info or info.ssl }}> Use SSL</label>
+    <button class="btn primary" type="submit">Save credentials</button>
+  </form>
+</section>
+
+{% if info and info.source == 'vault' %}
+<section class="card">
+  <h2>Remove</h2>
+  <form method="post" action="/vault/imap/delete">
+    <button class="btn small" type="submit">Remove stored credentials</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>What this protects</h2>
+  <p class="small">The password is AES-GCM encrypted in the database; the key lives in a file only your user can read,
+    and the interface never renders the password back. That protects a copied database, a screenshot, or a commit — it does
+    not protect against someone who can read your whole data directory. Environment variables
+    (<code>FOOL_LAB_IMAP_HOST</code>, <code>FOOL_LAB_IMAP_USER</code>, <code>FOOL_LAB_IMAP_PASSWORD</code>) still work as a
+    fallback; credentials saved here take precedence.</p>
+</section>
+
+{% endblock %}

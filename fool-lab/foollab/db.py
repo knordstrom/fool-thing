@@ -150,6 +150,13 @@ CREATE TABLE IF NOT EXISTS runs (
     metrics TEXT,
     artifact TEXT
 );
+
+CREATE TABLE IF NOT EXISTS vault_secrets (
+    name TEXT PRIMARY KEY,
+    nonce BLOB NOT NULL,
+    ciphertext BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
