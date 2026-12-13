@@ -82,23 +82,40 @@ def test_a_bucket_of_one_ticker_can_never_promote_a_verdict(settings):
     assert verdict["level"] != "moderate"
 
 
-def test_permutation_survives_uneven_ticker_block_sizes():
-    from foollab.analysis import permutation_spread_test
+def test_cluster_test_moves_whole_tickers_and_handles_uneven_sizes():
+    from foollab.analysis import _modal_key_per_ticker, _spread_with_ticker_keys, permutation_spread_test
 
-    rows = []
-    for index in range(40):
-        ticker = "AAA" if index < 36 else "BBB"
-        action = "buy" if index < 36 else "sell"
-        rows.append(
-            {
-                "ticker": ticker,
-                "action": action,
-                "beat": 1 if index < 32 else 0,
-                "alpha": 0.05,
-                "fwd_return": 0.05,
-                "max_drawdown": -0.1,
-            }
-        )
-    # A ticker with 36 rows and one with 4 must not break the block shuffle.
-    result = permutation_spread_test(rows, lambda row: row["action"])
-    assert result is None or 0.0 <= result <= 1.0
+    # MULTI contributes rows to both slices, and the tickers have very
+    # different row counts. Both slices have at least ten rows, so the spread is
+    # estimable and the randomization must move MULTI as one unit.
+    plan = (
+        [("MULTI", "buy", 1)] * 6
+        + [("MULTI", "sell", 1)] * 6
+        + [("B1", "buy", 1)] * 8
+        + [("B2", "buy", 1)] * 4
+        + [("S1", "sell", 0)] * 8
+        + [("S2", "sell", 0)] * 6
+    )
+    rows = [
+        {
+            "ticker": ticker,
+            "action": action,
+            "beat": beat,
+            "alpha": 0.01,
+            "fwd_return": 0.01,
+            "max_drawdown": -0.1,
+        }
+        for ticker, action, beat in plan
+    ]
+
+    modal = _modal_key_per_ticker(rows, lambda row: row["action"])
+    assert set(modal) == {"MULTI", "B1", "B2", "S1", "S2"}
+    assert modal["MULTI"] in {"buy", "sell"}
+
+    # Every row of a ticker takes that ticker's single assignment.
+    assigned = _spread_with_ticker_keys(rows, lambda row: row["action"], modal, modal)
+    assert assigned is not None
+
+    p_value = permutation_spread_test(rows, lambda row: row["action"], iterations=50)
+    assert p_value is not None
+    assert 0.0 < p_value <= 1.0

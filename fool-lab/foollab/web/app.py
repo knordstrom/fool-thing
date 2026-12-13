@@ -145,7 +145,9 @@ def _data_flags(conn: sqlite3.Connection, settings: Settings) -> dict:
     # Synthetic prices that actually reached labels are different from synthetic
     # rows that were refused: the first makes the numbers a simulation.
     synthetic_used = conn.execute(
-        "SELECT COUNT(DISTINCT p.ticker) FROM prices p JOIN labels l ON l.entry_date >= p.date"
+        "SELECT COUNT(DISTINCT p.ticker) FROM prices p"
+        " JOIN recommendations r ON r.ticker = p.ticker"
+        " JOIN labels l ON l.rec_id = r.id"
         " WHERE p.source = 'synthetic'"
     ).fetchone()[0]
     unpriceable = conn.execute("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'").fetchone()[0]

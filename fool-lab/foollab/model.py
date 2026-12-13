@@ -37,7 +37,7 @@ from .config import Settings
 from .dataset import feature_vector, labelled_rows
 from .market.features import NUMERIC_FEATURES
 
-MODEL_VERSION = 2
+MODEL_VERSION = 3
 
 
 @dataclass
@@ -273,7 +273,11 @@ def load_model(conn: sqlite3.Connection, horizon: int) -> dict | None:
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id DESC").fetchall():
         artifact = json.loads(row["artifact"])
         # Older artifacts lack the calibration and band fields this UI relies on.
-        if artifact.get("horizon") == horizon and artifact.get("version") == MODEL_VERSION:
+        if (
+            artifact.get("horizon") == horizon
+            and artifact.get("version") == MODEL_VERSION
+            and (artifact.get("metrics") or {}).get("n_test")
+        ):
             return artifact
     return None
 
