@@ -1,9 +1,10 @@
 name: CI
 
 on:
+  # Feature branches are verified through their pull request, so a push only
+  # starts CI on main (which is also the only place the badge job runs).
   push:
-    paths-ignore:
-      - docs/badges/**
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -70,17 +71,21 @@ jobs:
           if-no-files-found: error
 
   coverage-badge:
-    name: Publish coverage badge
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') && github.actor != 'github-actions[bot]'
+    name: Open coverage badge PR
+    # main is protected: the job never pushes to it, it proposes a pull request.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'github-actions[bot]'
     needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     concurrency:
       group: coverage-badge
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v8
         with:
@@ -91,23 +96,33 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Write the badge JSON for this branch
-        run: python scripts/publish_coverage.py coverage/coverage.xml "$GITHUB_REF_NAME" docs/badges
+      - name: Write the badge JSON
+        run: python scripts/publish_coverage.py coverage/coverage.xml main docs/badges
 
-      - name: Commit and push the badge to this branch
+      - name: Propose the badge update as a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/badges
-          if git diff --cached --quiet; then
-            echo "coverage unchanged"
+          if [ -z "$(git status --porcelain -- docs/badges)" ]; then
+            echo "coverage unchanged; no pull request needed"
             exit 0
           fi
-          git commit -m "chore(coverage): update badge for ${GITHUB_REF_NAME}"
-          for attempt in 1 2 3; do
-            if git push; then exit 0; fi
-            sleep 3
-            git pull --rebase
-          done
-          echo "could not push the badge after three attempts" >&2
-          exit 1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b bot/coverage-main
+          git add docs/badges
+          git commit -m "chore(coverage): update badge"
+          git push --force-with-lease origin bot/coverage-main
+
+          state=$(gh pr view bot/coverage-main --json state --jq .state 2>/dev/null || echo NONE)
+          if [ "$state" = "OPEN" ]; then
+            gh pr comment bot/coverage-main --body "Coverage refreshed from ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
+          else
+            gh pr create \
+              --base main \
+              --head bot/coverage-main \
+              --title "chore(coverage): update badge" \
+              --body "Refreshes \`docs/badges/coverage-main.json\` from ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}.
+
+          \`main\` is protected, so this bot-generated change follows the same branch -> review -> merge path as code. Because it is opened with \`GITHUB_TOKEN\`, GitHub may hold its workflow runs for approval; a maintainer should approve the run, then review the one-file data change and merge. GitHub deletes \`bot/coverage-main\` afterwards."
+          fi
