@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · {{ app_name }}{% endblock %}
+{% block content %}
+
+<section class="hero">
+  <div>
+    <h1>Which recommendations deserve your money?</h1>
+    <p class="lede">
+      Pull the Motley Fool recommendations out of your inbox, attach what the market did afterwards,
+      and check whether anything about a call predicts that it beat the index.
+    </p>
+  </div>
+  <div class="verdict verdict-{{ verdict.level }}">
+    <span class="eyebrow">Evidence so far</span>
+    <strong>{{ verdict.headline }}</strong>
+    <p>{{ verdict.detail }}</p>
+  </div>
+</section>
+
+<section class="actions">
+  <form method="post" action="/actions/sync"><button {{ '' if settings.imap_configured else 'disabled title="Set IMAP in .env first"' }}>Sync mail</button></form>
+  <form method="post" action="/actions/reparse"><button>Reparse emails</button></form>
+  <form method="post" action="/actions/prices"><button>Fetch prices</button></form>
+  <form method="post" action="/actions/news"><button>Fetch news</button></form>
+  <form method="post" action="/actions/build"><button>Rebuild features</button></form>
+  <form method="post" action="/actions/train"><button>Train models</button></form>
+</section>
+
+<section class="stats">
+  <div class="stat"><span>{{ summary.recommendations }}</span><label>recommendations</label></div>
+  <div class="stat"><span>{{ summary.open }}</span><label>open positions</label></div>
+  <div class="stat"><span>{{ summary.labelled }}</span><label>completed at {{ summary.horizon }}d</label></div>
+  <div class="stat"><span>{{ summary.emails }}</span><label>emails stored</label></div>
+  <div class="stat"><span>{{ summary.price_tickers }}</span><label>tickers priced</label></div>
+  <div class="stat"><span>{{ summary.unparsed }}</span><label>unparsed emails</label></div>
+</section>
+
+{% if summary.synthetic_tickers %}
+<p class="warn">
+  {{ summary.synthetic_tickers }} ticker(s) are using <strong>synthetic</strong> prices — demo data, not the market.
+</p>
+{% endif %}
+
+<div class="grid">
+  <section class="card">
+    <h2>Priority now</h2>
+    {% if ranking.items %}
+      <table class="tight">
+        <thead><tr><th>Ticker</th><th>Call</th><th>P(beat)</th><th>Why</th></tr></thead>
+        <tbody>
+        {% for item in ranking["items"] %}
+          <tr>
+            <td><a href="/recommendations/{{ item.rec_id }}"><strong>{{ item.ticker }}</strong></a><br><small>{{ item.company or '' }}</small></td>
+            <td>{{ item.action }}<br><small>{{ item.rec_date }}</small></td>
+            <td class="num">{{ item.probability | pct(0) if item.probability is not none else "—" }}</td>
+            <td>
+              {% if item.reasons %}
+                <ul class="reasons">{% for reason in item.reasons %}<li>{{ reason.text }}</li>{% endfor %}</ul>
+              {% else %}<small>no model yet</small>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="hint"><a href="/ranking">Full priority list →</a></p>
+    {% else %}
+      <p class="empty">No open buy recommendations yet. Import some history on <a href="/import">Import</a>.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Latest recommendations</h2>
+    {% if recent %}
+      <table class="tight">
+        <thead><tr><th>Date</th><th>Ticker</th><th>Call</th><th>Outcome @252d</th></tr></thead>
+        <tbody>
+        {% for row in recent %}
+          <tr>
+            <td>{{ row.rec_date }}</td>
+            <td><a href="/recommendations/{{ row.id }}">{{ row.ticker }}</a></td>
+            <td>{{ row.action }}</td>
+            <td class="num">
+              {% if row.alpha is not none %}
+                <span class="{{ 'good' if row.alpha > 0 else 'bad' }}">{{ row.alpha | pct }}</span>
+              {% else %}<small>open</small>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">Nothing yet.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if unparsed %}
+<section class="card">
+  <h2>Emails the parser skipped</h2>
+  <p class="hint">These matched your search but yielded no recommendation. Look at them before trusting the dataset.</p>
+  <table class="tight">
+    <thead><tr><th>Date</th><th>Subject</th></tr></thead>
+    <tbody>
+    {% for row in unparsed %}
+      <tr><td>{{ row.received_at }}</td><td>{{ row.subject }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+{% endblock %}

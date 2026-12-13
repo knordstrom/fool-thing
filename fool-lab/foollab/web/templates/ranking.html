@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Priority · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Priority</h1>
+<p class="lede">
+  Open buy and add recommendations, ordered by the model's probability of beating the index over
+  {{ result.horizon }} days, adjusted by what comparable history actually returned.
+</p>
+
+<form class="filters" method="get" action="/ranking">
+  <label>Horizon
+    <select name="horizon" onchange="this.form.submit()">
+      {% for value in settings.horizons %}<option value="{{ value }}" {{ 'selected' if value == result.horizon else '' }}>{{ value }} days</option>{% endfor %}
+    </select>
+  </label>
+</form>
+
+{% if not result.model.available %}
+<div class="banner">
+  <strong>No model for this horizon yet.</strong>
+  There are {{ result.total_open }} open recommendations, but the model needs completed history first.
+  Run <em>Train models</em> on the dashboard after rebuilding features.
+</div>
+{% else %}
+<div class="banner soft">
+  <strong>Model:</strong>
+  walk-forward AUC {{ result.model.metrics.auc | pct(0) if result.model.metrics and result.model.metrics.auc is not none else '—' }},
+  top-decile lift {{ result.model.metrics.top_decile_lift | pct(0) if result.model.metrics and result.model.metrics.top_decile_lift is not none else '—' }}
+  over {{ result.model.metrics.n_test }} unseen recommendations, trained through {{ result.model.trained_until }}.
+  Base rate {{ result.base_rate | pct(0) }}.
+</div>
+{% endif %}
+
+{% if result["items"] %}
+<table>
+  <thead>
+    <tr>
+      <th>#</th><th>Ticker</th><th>Call</th><th>P(beat)</th><th>Est. alpha</th>
+      <th>Suggested size</th><th>Signals</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for item in result["items"] %}
+    <tr>
+      <td class="num">{{ loop.index }}</td>
+      <td><a href="/recommendations/{{ item.rec_id }}"><strong>{{ item.ticker }}</strong></a><br><small>{{ item.company or '' }}</small></td>
+      <td><span class="pill {{ item.action }}">{{ item.action }}</span><br><small>{{ item.rec_date }}</small></td>
+      <td class="num">{{ item.probability | pct(0) if item.probability is not none else '—' }}</td>
+      <td class="num">{{ item.expected_alpha | pct if item.expected_alpha is not none else '—' }}</td>
+      <td class="num">{{ item.suggested_pct ~ '%' if item.suggested_pct is not none else '—' }}</td>
+      <td>
+        {% for reason in item.reasons %}
+          <div class="signal {{ 'pos' if reason.contribution > 0 else 'neg' }}">
+            {{ '+' if reason.contribution > 0 else '−' }} {{ reason.label }}
+          </div>
+        {% endfor %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="hint">
+  Suggested size is a capped heuristic (at most 10% per name) derived from the model's edge, not a
+  recommendation. Nothing here accounts for your portfolio, taxes, or risk tolerance.
+</p>
+{% else %}
+<p class="empty">No open buy recommendations. Import history or wait for a new call.</p>
+{% endif %}
+{% endblock %}

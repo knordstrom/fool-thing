@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Import · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Import</h1>
+
+{% if not settings.imap_configured %}
+<div class="banner">
+  <strong>IMAP is not configured.</strong>
+  Copy <code>.env.example</code> to <code>.env</code> and fill in the mail settings, then restart the app.
+  Use an app password — never your normal account password.
+</div>
+{% else %}
+<div class="banner soft">
+  <strong>IMAP ready:</strong> {{ imap_user }} at {{ imap_host }}, folder <code>{{ imap_folder }}</code>,
+  search <code>{{ imap_search }}</code>. Sync is read-only and never marks mail as seen.
+</div>
+{% endif %}
+
+<div class="grid">
+  <section class="card">
+    <h2>Upload an mbox or CSV</h2>
+    <p class="hint">
+      Export the folder that holds your Motley Fool mail from any mail client to <code>.mbox</code>,
+      or upload a CSV with columns <code>date,ticker,action,company,service,analyst</code>.
+    </p>
+    <form method="post" action="/import/upload" enctype="multipart/form-data">
+      <input type="file" name="file" accept=".mbox,.mbx,.eml,.csv,.txt" required>
+      <button type="submit">Import file</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Paste CSV rows</h2>
+    <form method="post" action="/import/csv">
+      <textarea name="csv_text" rows="6" placeholder="date,ticker,action,company,service,analyst
+2023-04-11,SHOP,buy,Shopify,stock_advisor,David Gardner"></textarea>
+      <button type="submit">Import rows</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Current state</h2>
+  <div class="big">
+    <div><span>{{ summary.emails }}</span><label>emails</label></div>
+    <div><span>{{ summary.recommendations }}</span><label>recommendations</label></div>
+    <div><span>{{ summary.low_confidence }}</span><label>low-confidence parses</label></div>
+    <div><span>{{ summary.unparsed }}</span><label>unparsed</label></div>
+  </div>
+</section>
+
+{% if unparsed %}
+<section class="card">
+  <h2>Unparsed emails</h2>
+  <p class="hint">
+    Each of these matched your IMAP search but produced no recommendation. If a real recommendation is
+    hiding here, the parser needs another pattern — add one in <code>foollab/parser.py</code> and reparse.
+  </p>
+  <table class="tight">
+    <thead><tr><th>Received</th><th>From</th><th>Subject</th></tr></thead>
+    <tbody>
+    {% for row in unparsed %}
+      <tr><td>{{ row.received_at }}</td><td>{{ row.sender or '' }}</td><td>{{ row.subject or '' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>How the parser reads mail</h2>
+  <ul class="caveats">
+    <li>The recommendation date is the email's date, and the entry price is the next trading day's close.</li>
+    <li>A message needs both an action word (buy, add, sell, trim) and a recognizable ticker to become a row.</li>
+    <li>Tracking links are stripped before ticker detection, because they contain random capital letters.</li>
+    <li>Nothing is inferred about position size or your personal allocation.</li>
+  </ul>
+</section>
+{% endblock %}

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}{{ item.ticker }} · {{ app_name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/recommendations">Recommendations</a> / {{ item.ticker }}</p>
+
+<header class="rec-head">
+  <div>
+    <h1>{{ item.ticker }} <span class="muted">{{ item.company or '' }}</span></h1>
+    <p>
+      <span class="pill {{ item.action }}">{{ item.action }}</span>
+      {{ item.rec_date }}
+      · {{ item.service or 'unknown service' }}
+      · {{ item.analyst or 'unknown analyst' }}
+      · parser confidence {{ item.confidence | pct(0) }}
+    </p>
+  </div>
+  <div class="entry">
+    <span class="eyebrow">entry</span>
+    <strong>{{ item.entry_date or '—' }}</strong>
+    <small>{{ item.features.entry_price | money if item.features.entry_price else 'no price' }}</small>
+  </div>
+</header>
+
+{% if spark %}
+<section class="card">{{ spark | safe }}<p class="hint">Adjusted close around the recommendation; dashed line marks entry.</p></section>
+{% else %}
+<p class="warn">No price history for this ticker yet. Run <em>Fetch prices</em> on the dashboard.</p>
+{% endif %}
+
+<div class="grid">
+  <section class="card">
+    <h2>Outcomes</h2>
+    {% if labels %}
+    <table class="tight">
+      <thead><tr><th>Horizon</th><th>Return</th><th>Benchmark</th><th>Alpha</th><th>Worst drawdown</th><th></th></tr></thead>
+      <tbody>
+      {% for label in labels %}
+        <tr>
+          <td>{{ label.horizon_days }} days</td>
+          <td class="num">{{ label.fwd_return | pct }}</td>
+          <td class="num">{{ label.benchmark_return | pct }}</td>
+          <td class="num"><span class="{{ 'good' if label.alpha and label.alpha > 0 else 'bad' }}">{{ label.alpha | pct }}</span></td>
+          <td class="num">{{ label.max_drawdown | pct }}</td>
+          <td>{% if label.beat == 1 %}beat{% elif label.beat == 0 %}missed{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="empty">The holding windows are not complete yet, or prices are missing.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Features at entry</h2>
+    <p class="hint">Computed only from data before the entry date.</p>
+    <table class="tight kv">
+      <tbody>
+      {% for name, value in item.features.items() %}
+        {% if name not in ('entry_price', 'bench_entry') %}
+        <tr><th>{{ name }}</th><td class="num">{{ '%.3f' % value if value is not none else '—' }}</td></tr>
+        {% endif %}
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Why the parser believed this</h2>
+  {% if evidence %}
+    <ul class="evidence">
+    {% for ev in evidence %}<li><code>{{ ev.kind }}</code> {{ ev.detail }}</li>{% endfor %}
+    </ul>
+  {% else %}<p class="empty">No evidence recorded (manual entry).</p>{% endif %}
+</section>
+
+{% if item.body %}
+<section class="card">
+  <h2>Source email</h2>
+  <p class="hint">{{ item.subject or '(no subject)' }} — from {{ item.sender or 'unknown sender' }}</p>
+  <details><summary>Show body</summary><pre class="email">{{ item.body }}</pre></details>
+</section>
+{% endif %}
+
+{% if news %}
+<section class="card">
+  <h2>Recent headlines</h2>
+  <ul class="news">
+  {% for article in news %}
+    <li>
+      <span class="sent {{ 'good' if (article.sentiment or 0) > 0 else ('bad' if (article.sentiment or 0) < 0 else '') }}">
+        {{ '%.2f' % (article.sentiment or 0) }}
+      </span>
+      {{ article.published_at }}
+      {% if article.url %}<a href="{{ article.url }}" rel="noopener noreferrer">{{ article.title }}</a>{% else %}{{ article.title }}{% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+  <p class="hint">Tone is a small keyword score, not a judgement of the article.</p>
+</section>
+{% endif %}
+{% endblock %}

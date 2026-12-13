@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Evidence · {{ app_name }}{% endblock %}
+{% block content %}
+<h1>Evidence</h1>
+
+<form class="filters" method="get" action="/analysis">
+  <label>Horizon
+    <select name="horizon" onchange="this.form.submit()">
+      {% for value in horizons %}<option value="{{ value }}" {{ 'selected' if value == result.horizon else '' }}>{{ value }} days</option>{% endfor %}
+    </select>
+  </label>
+</form>
+
+<div class="verdict verdict-{{ result.verdict.level }}">
+  <span class="eyebrow">{{ result.n }} completed · {{ result.censored }} still open</span>
+  <strong>{{ result.verdict.headline }}</strong>
+  <p>{{ result.verdict.detail }}</p>
+  {% if result.verdict.caveats %}
+  <ul class="caveats">{% for caveat in result.verdict.caveats %}<li>{{ caveat }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+
+<section class="card">
+  <h2>Base rate</h2>
+  <div class="big">
+    <div><span>{{ result.overall.hit_rate | pct(1) if result.overall.hit_rate is not none else '—' }}</span><label>beat the index</label></div>
+    <div><span>{{ result.overall.mean_alpha | pct }}</span><label>mean alpha</label></div>
+    <div><span>{{ result.overall.median_alpha | pct }}</span><label>median alpha</label></div>
+    <div><span>{{ result.overall.mean_max_dd | pct }}</span><label>average worst drawdown</label></div>
+  </div>
+</section>
+
+{% for name, group in result.groups.items() %}
+  {% set usable = group.buckets | selectattr("n", "ge", 5) | list %}
+  {% if usable %}
+  <section class="card">
+    <h2>{{ name | replace('_', ' ') | capitalize }}
+      {% if group.spread is not none %}<small class="muted">spread {{ group.spread | pct(0) }}{% if group.p_value is not none %} · p≈{{ '%.2f' % group.p_value }}{% endif %}</small>{% endif %}
+    </h2>
+    <table class="tight">
+      <thead>
+        <tr><th>Slice</th><th>n</th><th>Beat rate</th><th>95% interval</th><th>Mean alpha</th><th>Median alpha</th></tr>
+      </thead>
+      <tbody>
+      {% for bucket in group.buckets %}
+        {% if bucket.n >= 5 %}
+        <tr>
+          <td>{{ bucket.label }}</td>
+          <td class="num">{{ bucket.n }}</td>
+          <td class="num">
+            <div class="bar"><span style="width: {{ (bucket.hit_rate or 0) * 100 }}%"></span></div>
+            {{ bucket.hit_rate | pct(0) if bucket.hit_rate is not none else '—' }}
+          </td>
+          <td class="num">{{ bucket.ci_low | pct(0) }}–{{ bucket.ci_high | pct(0) }}</td>
+          <td class="num">{{ bucket.mean_alpha | pct }}</td>
+          <td class="num">{{ bucket.median_alpha | pct }}</td>
+        </tr>
+        {% endif %}
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+{% endfor %}
+
+<section class="card">
+  <h2>Models on record</h2>
+  {% if models %}
+  <table class="tight">
+    <thead><tr><th>Horizon</th><th>n</th><th>Walk-forward AUC</th><th>Accuracy</th><th>Brier</th><th>Top-decile lift</th><th>Trained through</th></tr></thead>
+    <tbody>
+    {% for horizon, model in models.items() %}
+      <tr>
+        <td>{{ horizon }} days</td>
+        <td class="num">{{ model.n }}</td>
+        <td class="num">{{ model.metrics.auc | pct(0) if model.metrics.auc is not none else '—' }}</td>
+        <td class="num">{{ model.metrics.accuracy | pct(0) if model.metrics.accuracy is not none else '—' }}</td>
+        <td class="num">{{ '%.3f' % model.metrics.brier if model.metrics.brier is not none else '—' }}</td>
+        <td class="num">{{ model.metrics.top_decile_lift | pct(0) if model.metrics.top_decile_lift is not none else '—' }}</td>
+        <td>{{ model.trained_until }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">AUC near 0.5 means the model cannot tell winners from losers. Treat anything under ~0.6 as a shrug.</p>
+  {% else %}
+  <p class="empty">No model trained yet.</p>
+  {% endif %}
+</section>
+{% endblock %}
