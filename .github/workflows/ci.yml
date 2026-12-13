@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Feature branches are verified through their pull request, so a push only
+  # starts CI on main (which is also the only place the badge job runs).
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
