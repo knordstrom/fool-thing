@@ -45,6 +45,9 @@ def test_summarize_reports_insufficient_data(conn, settings):
 def test_web_pages_render(conn, settings):
     seed(conn, count=30)
     build_dataset(conn, settings, allow_network=False)
+    from foollab.model import train
+
+    train(conn, settings, 252, minimum=20)
     client = TestClient(create_app(settings))
     for path in ["/", "/recommendations", "/ranking", "/analysis", "/import", "/api/summary"]:
         response = client.get(path)

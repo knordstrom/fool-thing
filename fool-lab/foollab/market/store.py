@@ -71,9 +71,16 @@ def ensure_history(
     not raised, so one bad ticker cannot stop a whole refresh.
     """
     ticker = ticker.upper()
+    allow_synthetic = settings.price_source.lower() == "synthetic"
+    sources = {
+        row["source"] for row in conn.execute(
+            "SELECT DISTINCT source FROM prices WHERE ticker = ?", (ticker,)
+        ).fetchall()
+    }
     lo, hi, count = coverage(conn, ticker)
     slack = timedelta(days=7)
-    if lo and hi and count > 0:
+    cached_is_useable = count > 0 and (allow_synthetic or sources != {"synthetic"})
+    if lo and hi and cached_is_useable:
         lo_date = datetime.strptime(lo, "%Y-%m-%d").date()
         hi_date = datetime.strptime(hi, "%Y-%m-%d").date()
         if lo_date <= start + slack and hi_date >= end - slack:

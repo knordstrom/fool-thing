@@ -7,6 +7,14 @@
   {{ result.horizon }} days, adjusted by what comparable history actually returned.
 </p>
 
+{% if flags.synthetic_tickers or flags.unpriceable %}
+<div class="banner">
+  <strong>Some data is excluded.</strong>
+  {{ flags.synthetic_tickers }} synthetic ticker(s) and {{ flags.unpriceable }} unpriceable recommendation(s) are
+  not part of these estimates. Treat the model output as a ranking of what is measurable, not of everything you own.
+</div>
+{% endif %}
+
 <form class="filters" method="get" action="/ranking">
   <label>Horizon
     <select name="horizon" onchange="this.form.submit()">
@@ -28,6 +36,10 @@
   top-decile lift {{ result.model.metrics.top_decile_lift | pct(0) if result.model.metrics and result.model.metrics.top_decile_lift is not none else '—' }}
   over {{ result.model.metrics.n_test }} unseen recommendations, trained through {{ result.model.trained_until }}.
   Base rate {{ result.base_rate | pct(0) }}.
+  {% if result.model.metrics and result.model.metrics.get('mean_prediction') is not none %}
+  Mean predicted probability {{ result.model.metrics.get('mean_prediction') | pct(0) }} versus an actual
+  {{ result.model.metrics.get('base_rate_test') | pct(0) }} in the test folds, so the score is directional rather than calibrated.
+  {% endif %}
 </div>
 {% endif %}
 
@@ -35,7 +47,7 @@
 <table>
   <thead>
     <tr>
-      <th>#</th><th>Ticker</th><th>Call</th><th>P(beat)</th><th>Est. alpha</th>
+      <th>#</th><th>Ticker</th><th>Call</th><th>Model P(beat)</th><th>Est. alpha (out-of-fold band)</th>
       <th>Suggested size</th><th>Signals</th>
     </tr>
   </thead>

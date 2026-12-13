@@ -242,17 +242,25 @@ class SyntheticProvider:
 
 
 def provider_chain(*, source: str, csv_dir: Path, allow_network: bool = True) -> list[Provider]:
-    """Build the ordered provider chain for this run."""
-    chain: list[Provider] = []
+    """Build the ordered provider chain for this run.
+
+    Synthetic data is only ever used when the caller explicitly asks for it
+    (`source="synthetic"`, i.e. the demo and the tests). It is deliberately not a
+    fallback: fabricated prices that reach the analysis would be worse than a
+    visible failure to fetch.
+    """
     normalized = (source or "auto").lower()
+    if normalized == "synthetic":
+        return [SyntheticProvider()]
+    chain: list[Provider] = []
     if normalized in {"auto", "yahoo"} and allow_network:
         chain.append(YahooProvider())
     if normalized in {"auto", "fred"} and allow_network:
+        # FRED serves index levels without dividends, so a benchmark return from
+        # it is understated and alpha is biased upward. It is a last resort.
         chain.append(FredProvider())
     if normalized in {"auto", "csv"}:
         chain.append(CsvProvider(csv_dir))
-    if normalized in {"auto", "synthetic"} or not chain:
-        chain.append(SyntheticProvider())
     return chain
 
 

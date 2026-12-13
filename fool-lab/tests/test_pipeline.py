@@ -65,3 +65,61 @@ def test_ranking_prefers_open_recommendations(conn, settings):
     assert result["items"]
     assert all(item["probability"] is not None for item in result["items"])
     assert result["items"] == sorted(result["items"], key=lambda item: -(item["score"] or 0))
+
+
+def test_entry_is_strictly_after_the_recommendation_date(conn, settings):
+    seed(conn)
+    build_dataset(conn, settings, allow_network=False)
+    row = conn.execute(
+        "SELECT r.rec_date, f.entry_date FROM recommendations r JOIN features f ON f.rec_id = r.id LIMIT 1"
+    ).fetchone()
+    assert row["entry_date"] > row["rec_date"]
+
+
+def test_synthetic_prices_are_refused_unless_the_run_asked_for_them(conn, settings):
+    from datetime import date
+
+    from foollab.config import Settings
+    from foollab.market.providers import SyntheticProvider
+    from foollab.market.store import upsert_bars
+
+    seed(conn)
+    provider = SyntheticProvider()
+    for ticker in TICKERS + ["SPY"]:
+        upsert_bars(conn, provider.fetch_daily(ticker, date(2021, 1, 1), date(2026, 1, 1)))
+    conn.commit()
+
+    real_settings = Settings(
+        data_dir=settings.data_dir,
+        db_path=settings.db_path,
+        price_source="auto",
+        horizons=(21, 63, 252),
+        default_horizon=252,
+        min_labels_for_model=20,
+        min_labels_for_analysis=10,
+    )
+    report = build_dataset(conn, real_settings, allow_network=False)
+    assert report.with_features == 0
+    assert "SPY" in report.synthetic
+    assert conn.execute("SELECT COUNT(*) FROM labels").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'").fetchone()[0] == 49
+
+
+def test_walk_forward_purges_labels_that_overlap_the_test_period():
+    import numpy as np
+
+    from foollab.model import _walk_forward
+
+    rows = [
+        {"rec_date": f"2022-{1 + index % 12:02d}-01", "exit_date": "2030-01-01"}
+        for index in range(40)
+    ]
+    X = np.random.RandomState(0).rand(40, 3)
+    y = np.array([0, 1] * 20)
+    # Every label runs far past every test start, so nothing may be predicted.
+    result = _walk_forward(rows, X, y, min_train=10)
+    assert int(result["mask"].sum()) == 0
+
+    purged = [dict(row, exit_date="2021-01-01") for row in rows]
+    result = _walk_forward(purged, X, y, min_train=10)
+    assert int(result["mask"].sum()) > 0

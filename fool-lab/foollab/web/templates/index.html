@@ -32,13 +32,17 @@
   <div class="stat"><span>{{ summary.labelled }}</span><label>completed at {{ summary.horizon }}d</label></div>
   <div class="stat"><span>{{ summary.emails }}</span><label>emails stored</label></div>
   <div class="stat"><span>{{ summary.price_tickers }}</span><label>tickers priced</label></div>
-  <div class="stat"><span>{{ summary.unparsed }}</span><label>unparsed emails</label></div>
+  <div class="stat"><span>{{ summary.unparsed }}</span><label>emails with no call</label></div>
+  <div class="stat"><span>{{ summary.unpriceable }}</span><label>unpriceable</label></div>
 </section>
 
-{% if summary.synthetic_tickers %}
-<p class="warn">
-  {{ summary.synthetic_tickers }} ticker(s) are using <strong>synthetic</strong> prices — demo data, not the market.
-</p>
+{% if flags.synthetic_tickers or flags.unpriceable or flags.benchmark_source == 'fred' %}
+<div class="warn">
+  <strong>Data quality flags.</strong>
+  {% if flags.synthetic_tickers %}{{ flags.synthetic_tickers }} ticker(s) use synthetic prices and are excluded from any run that did not ask for them. {% endif %}
+  {% if flags.unpriceable %}{{ flags.unpriceable }} recommendation(s) have no usable prices and are excluded from the statistics. {% endif %}
+  {% if flags.benchmark_source == 'fred' %}The benchmark comes from FRED index levels (no dividends), so alpha is biased upward. {% endif %}
+</div>
 {% endif %}
 
 <div class="grid">

@@ -1,10 +1,13 @@
 """Rank open recommendations by how much history says they are worth acting on.
 
 The output is a priority list, not an order. Three numbers are kept separate on
-purpose: the model probability, the expected excess return inferred from
-comparable history, and a deliberately conservative suggested position size.
+purpose: the model score, the expected excess return inferred from comparable
+*out-of-fold* history, and a deliberately conservative suggested position size.
 They answer different questions and conflating them is how research tools talk
 people into bad trades.
+
+The probability is a model estimate, not a calibrated forecast. The UI shows the
+calibration gap beside it so the number is read with the right amount of trust.
 """
 
 from __future__ import annotations
@@ -39,42 +42,12 @@ FEATURE_LABELS = {
 }
 
 
-def _band_table(panel: list[dict], model: dict) -> list[dict]:
-    """Mean historical alpha inside each predicted-probability band."""
-    scored = []
-    for row in panel:
-        if row.get("beat") is None or row.get("alpha") is None:
-            continue
-        probability, _ = predict(model, row["features"])
-        scored.append((probability, row["alpha"]))
-    if not scored:
-        return []
-    scored.sort()
-    bands = 5
-    size = max(1, len(scored) // bands)
-    table = []
-    for index in range(bands):
-        chunk = scored[index * size : (index + 1) * size] if index < bands - 1 else scored[index * size :]
-        if not chunk:
-            continue
-        probabilities = [item[0] for item in chunk]
-        alphas = [item[1] for item in chunk]
-        table.append(
-            {
-                "low": min(probabilities),
-                "high": max(probabilities),
-                "n": len(chunk),
-                "mean_alpha": sum(alphas) / len(alphas),
-            }
-        )
-    return table
-
-
-def _expected_alpha(probability: float, table: list[dict]) -> float | None:
-    for band in table:
-        if band["low"] <= probability <= band["high"]:
-            return band["mean_alpha"]
-    return table[-1]["mean_alpha"] if table else None
+def _nearest_band(probability: float, bands: list[dict]) -> dict | None:
+    if not bands:
+        return None
+    # Bands are sorted by probability; pick the closest centre, never a value
+    # from outside the observed range.
+    return min(bands, key=lambda band: abs(band.get("centre", (band["low"] + band["high"]) / 2) - probability))
 
 
 def rank(
@@ -89,19 +62,21 @@ def rank(
     model = load_model(conn, horizon)
     panel = load_panel(conn, horizon)
     open_rows = [row for row in panel if row.get("beat") is None and row.get("action") in actions]
+    bands = (model or {}).get("alpha_bands") or []
 
     base_rate = None
     labelled = [row for row in panel if row.get("beat") is not None]
     if labelled:
         base_rate = sum(1 for row in labelled if row.get("beat") == 1) / len(labelled)
 
-    table = _band_table(labelled, model) if model else []
     items = []
     for row in open_rows:
         probability = None
         reasons = []
+        band = None
         if model:
             probability, contributions = predict(model, row["features"])
+            band = _nearest_band(probability, bands)
             for contribution in contributions[:3]:
                 label = FEATURE_LABELS.get(contribution["feature"], contribution["feature"])
                 direction = "supports" if contribution["contribution"] > 0 else "argues against"
@@ -113,7 +88,7 @@ def rank(
                         "text": f"{label} {direction} the call",
                     }
                 )
-        expected = _expected_alpha(probability, table) if probability is not None else None
+        expected = band["mean_alpha"] if band else None
         baseline = base_rate if base_rate is not None else 0.5
         edge = None if probability is None else max(0.0, probability - baseline)
         score = None
@@ -131,6 +106,7 @@ def rank(
                 "entry_date": row.get("entry_date"),
                 "probability": probability,
                 "expected_alpha": expected,
+                "expected_alpha_band": band,
                 "score": score,
                 "suggested_pct": round(min(0.10, edge * 0.20) * 100, 1) if edge is not None else None,
                 "reasons": reasons,
@@ -138,7 +114,7 @@ def rank(
             }
         )
 
-    items.sort(key=lambda item: (-(item["score"] or 0), item["rec_date"]), reverse=False)
+    items.sort(key=lambda item: -(item["score"] or 0))
     return {
         "generated_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "horizon": horizon,
@@ -146,9 +122,10 @@ def rank(
             "available": model is not None,
             "metrics": model["metrics"] if model else None,
             "trained_until": model["trained_until"] if model else None,
+            "base_rate": model["base_rate"] if model else None,
         },
         "base_rate": base_rate,
-        "bands": table,
+        "bands": bands,
         "items": items[:limit],
         "total_open": len(items),
     }

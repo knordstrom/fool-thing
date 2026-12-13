@@ -103,3 +103,21 @@ def test_confidence_is_lower_for_a_bare_mention():
     assert parsed is not None
     assert parsed.ticker == "AAPL"
     assert parsed.confidence < 0.75
+
+
+def test_headlines_that_are_not_calls_are_rejected():
+    # A question, a listicle, and a newsletter that all contain a ticker and a buy word.
+    assert parse_email("Should You Buy Costco (COST) Stock Right Now?", "fool@fool.com", "Costco (NASDAQ: COST) is a great business.") is None
+    assert parse_email("3 Stocks to Buy in a Recession", "fool@fool.com", "Apple (AAPL) and two others look interesting.") is None
+    assert parse_email("Motley Fool Weekly News: What to Watch", "fool@fool.com", "Click here to read more.") is None
+
+
+def test_we_are_buying_phrasing_is_a_call():
+    parsed = parse_email(
+        "Adding to the portfolio",
+        "fool@fool.com",
+        "We're buying more Amazon (NASDAQ: AMZN) for Stock Advisor this month.",
+    )
+    assert parsed is not None
+    assert parsed.ticker == "AMZN"
+    assert parsed.action == "buy"

@@ -93,7 +93,7 @@
         {{ '%.2f' % (article.sentiment or 0) }}
       </span>
       {{ article.published_at }}
-      {% if article.url %}<a href="{{ article.url }}" rel="noopener noreferrer">{{ article.title }}</a>{% else %}{{ article.title }}{% endif %}
+      {% if article.url %}<a href="{{ article.url | safe_url }}" rel="noopener noreferrer">{{ article.title }}</a>{% else %}{{ article.title }}{% endif %}
     </li>
   {% endfor %}
   </ul>

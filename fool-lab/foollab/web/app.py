@@ -13,9 +13,9 @@ import json
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
-from fastapi import FastAPI, Form, Request, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -78,6 +78,32 @@ TEMPLATES.env.filters["pct"] = _fmt_pct
 TEMPLATES.env.filters["money"] = lambda value: "—" if value is None else f"${value:,.2f}"
 
 
+def _safe_url(value: str | None) -> str:
+    """Only http(s) links reach an anchor href; anything else becomes '#'."""
+    try:
+        parsed = urlparse(value or "")
+    except ValueError:
+        return "#"
+    return value if parsed.scheme in {"http", "https"} and parsed.netloc else "#"
+
+
+TEMPLATES.env.filters["safe_url"] = _safe_url
+
+
+def _require_same_origin(request: Request) -> None:
+    """Cheap CSRF guard: a cross-site form POST carries a foreign Origin.
+
+    Local-only apps are still reachable from any page the browser visits, so a
+    POST without a matching Origin/Host pair is refused rather than trusted.
+    """
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    host = request.headers.get("host", "")
+    if urlparse(origin).netloc != host:
+        raise HTTPException(status_code=403, detail="cross-origin POST refused")
+
+
 def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
     def scalar(sql: str, args: tuple = ()) -> int:
         row = conn.execute(sql, args).fetchone()
@@ -94,6 +120,7 @@ def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
         "unparsed": scalar("SELECT COUNT(*) FROM emails WHERE parsed <> 1"),
         "recommendations": scalar("SELECT COUNT(*) FROM recommendations"),
         "open": open_recs,
+        "unpriceable": scalar("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'"),
         "labelled": labelled,
         "horizon": horizon,
         "price_tickers": price_tickers,
@@ -103,14 +130,28 @@ def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
     }
 
 
-def _recent(conn: sqlite3.Connection, limit: int = 20) -> list[dict]:
+def _recent(conn: sqlite3.Connection, horizon: int, limit: int = 20) -> list[dict]:
     rows = conn.execute(
         "SELECT r.*, l.alpha, l.beat FROM recommendations r"
-        " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = 252"
+        " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = ?"
         " ORDER BY r.rec_date DESC LIMIT ?",
-        (limit,),
+        (horizon, limit),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def _data_flags(conn: sqlite3.Connection, settings: Settings) -> dict:
+    synthetic = conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'").fetchone()[0]
+    unpriceable = conn.execute("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'").fetchone()[0]
+    benchmark_source = conn.execute(
+        "SELECT source FROM prices WHERE ticker = ? GROUP BY source ORDER BY COUNT(*) DESC LIMIT 1",
+        (settings.benchmark.upper(),),
+    ).fetchone()
+    return {
+        "synthetic_tickers": int(synthetic or 0),
+        "unpriceable": int(unpriceable or 0),
+        "benchmark_source": benchmark_source[0] if benchmark_source else None,
+    }
 
 
 def _price_spark(conn: sqlite3.Connection, ticker: str, center: str, width: int = 520, height: int = 120) -> str:
@@ -163,10 +204,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             summary = _summary(conn, settings)
             verdict = summarize_cached(conn, settings, settings.default_horizon)["verdict"]
             ranking = rank(conn, settings, limit=6)
-            recent = _recent(conn, 10)
+            recent = _recent(conn, settings.default_horizon, 10)
             unparsed = conn.execute(
                 "SELECT id, received_at, subject FROM emails WHERE parsed <> 1 ORDER BY received_at DESC LIMIT 5"
             ).fetchall()
+            flags = _data_flags(conn, settings)
         return render(
             request,
             "index.html",
@@ -174,6 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             verdict=verdict,
             ranking=ranking,
             recent=recent,
+            flags=flags,
             unparsed=[dict(row) for row in unparsed],
         )
 
@@ -250,7 +293,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def ranking_page(request: Request, horizon: int | None = None) -> HTMLResponse:
         with session(settings.db_path) as conn:
             result = rank(conn, settings, horizon=horizon, limit=100)
-        return render(request, "ranking.html", result=result)
+            flags = _data_flags(conn, settings)
+        return render(request, "ranking.html", result=result, flags=flags)
 
     @app.get("/analysis", response_class=HTMLResponse)
     def analysis_page(request: Request, horizon: int | None = None) -> HTMLResponse:
@@ -258,7 +302,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session(settings.db_path) as conn:
             result = summarize_cached(conn, settings, horizon)
             models = latest_models(conn)
-        return render(request, "analysis.html", result=result, models=models, horizons=settings.horizons)
+            flags = _data_flags(conn, settings)
+        return render(
+            request,
+            "analysis.html",
+            result=result,
+            models=models,
+            horizons=settings.horizons,
+            flags=flags,
+        )
 
     @app.get("/import", response_class=HTMLResponse)
     def import_page(request: Request) -> HTMLResponse:
@@ -281,7 +333,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/import/upload")
     async def import_upload(request: Request, file: UploadFile) -> RedirectResponse:
+        _require_same_origin(request)
         raw = await file.read()
+        if len(raw) > 50 * 1024 * 1024:
+            return RedirectResponse(url="/import?msg=Upload+refused%3A+larger+than+50+MB", status_code=303)
         name = (file.filename or "upload").lower()
         try:
             with session(settings.db_path) as conn:
@@ -301,6 +356,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/import/csv")
     def import_csv(request: Request, csv_text: str = Form("")) -> RedirectResponse:
+        _require_same_origin(request)
         try:
             with session(settings.db_path) as conn:
                 stats = import_csv_text(conn, csv_text)
@@ -311,6 +367,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/actions/{name}")
     def run_action(name: str, request: Request) -> RedirectResponse:
+        _require_same_origin(request)
         try:
             message = _run_action(name, settings)
         except Exception as exc:
@@ -325,7 +382,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/recommendations")
     def api_recommendations(limit: int = 100) -> JSONResponse:
         with session(settings.db_path) as conn:
-            return JSONResponse(_recent(conn, limit))
+            return JSONResponse(_recent(conn, settings.default_horizon, limit))
 
     @app.get("/api/ranking")
     def api_ranking(horizon: int | None = None) -> JSONResponse:
@@ -374,7 +431,10 @@ def _run_action(name: str, settings: Settings) -> str:
     if name == "build":
         with session(settings.db_path) as conn:
             report = build_dataset(conn, settings)
-        return f"Features and labels: {json.dumps(report.as_dict(), default=str)}"
+        return (
+            f"Features: {report.with_features}/{report.recommendations}; "
+            f"unpriceable: {len(report.unpriceable)}; refused synthetic: {len(report.synthetic)}"
+        )
     if name == "train":
         results = []
         with session(settings.db_path) as conn:

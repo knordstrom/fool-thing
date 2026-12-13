@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import random
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 from .config import Settings
@@ -84,10 +85,13 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
         )
     conn.commit()
 
-    report = build_dataset(conn, settings, allow_network=False)
+    # The demo's prices are synthetic, so the run must explicitly ask for them;
+    # a normal run would (correctly) refuse to label anything from them.
+    demo_settings = replace(settings, price_source="synthetic")
+    report = build_dataset(conn, demo_settings, allow_network=False)
     trained = {}
-    for horizon in settings.horizons:
-        result = train(conn, settings, horizon, minimum=20)
+    for horizon in demo_settings.horizons:
+        result = train(conn, demo_settings, horizon)
         trained[str(horizon)] = {"ok": result.ok, "n": result.n, "reason": result.reason}
     return {
         "recommendations": len(rows),

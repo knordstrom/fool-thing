@@ -1,10 +1,17 @@
 """Descriptive analysis: which slices of history look different from the base rate.
 
-The design goal is to make it hard to fool yourself. Every bucket reports its
-sample size, a Wilson interval around its hit rate, and the spread against the
-overall base rate is tested by permutation. A "pattern" is only promoted when it
-survives that, and the verdict string says plainly when the data cannot support
-one.
+The design goal is to make it hard to fool yourself:
+
+* Every bucket reports its sample size and an interval around its hit rate.
+* Intervals resample **tickers**, not rows, because recommendations for the same
+  stock share a fate and overlapping holding windows are not independent
+  observations. Treating them as independent produces intervals that are far too
+  narrow.
+* The spread of a slice is tested by permutation, and the family of tests is
+  corrected with Benjamini-Hochberg. A slice is only promoted when its *adjusted*
+  p-value survives.
+* Calendar years stay descriptive: they are never tested or promoted, because a
+  year bucket is data mining by construction.
 """
 
 from __future__ import annotations
@@ -17,6 +24,9 @@ from statistics import mean, median
 from .config import Settings
 
 Z_95 = 1.959963984540054
+MIN_BUCKET_DISPLAY = 10
+MIN_BUCKET_VERDICT = 20
+FDR_Q = 0.10
 
 
 def wilson_interval(successes: int, total: int, z: float = Z_95) -> tuple[float, float]:
@@ -40,9 +50,36 @@ def bootstrap_mean_ci(values: list[float], iterations: int = 500, seed: int = 7)
         sample = [values[rng.randrange(len(values))] for _ in range(len(values))]
         means.append(sum(sample) / len(sample))
     means.sort()
-    low = means[int(0.025 * len(means))]
-    high = means[int(0.975 * len(means)) - 1]
-    return (low, high)
+    return (means[int(0.025 * len(means))], means[int(0.975 * len(means)) - 1])
+
+
+def _ticker_groups(rows: list[dict]) -> dict[str, list[dict]]:
+    groups: dict[str, list[dict]] = {}
+    for index, row in enumerate(rows):
+        groups.setdefault(row.get("ticker") or f"row-{index}", []).append(row)
+    return groups
+
+
+def cluster_bootstrap_ci(rows: list[dict], statistic, iterations: int = 400, seed: int = 13) -> tuple[float, float] | None:
+    """Percentile interval from resampling whole tickers with replacement."""
+    groups = _ticker_groups(rows)
+    if len(groups) < 4:
+        return None
+    keys = list(groups)
+    rng = random.Random(seed)
+    values = []
+    for _ in range(iterations):
+        sample: list[dict] = []
+        for _ in range(len(keys)):
+            sample.extend(groups[keys[rng.randrange(len(keys))]])
+        try:
+            values.append(float(statistic(sample)))
+        except (ValueError, ZeroDivisionError):
+            continue
+    if len(values) < 20:
+        return None
+    values.sort()
+    return (values[int(0.025 * len(values))], values[int(0.975 * len(values)) - 1])
 
 
 def bucket_stats(rows: list[dict], key: str | None = None, label: str | None = None) -> dict:
@@ -50,24 +87,39 @@ def bucket_stats(rows: list[dict], key: str | None = None, label: str | None = N
     alphas = [row["alpha"] for row in rows if row.get("alpha") is not None]
     fwds = [row["fwd_return"] for row in rows if row.get("fwd_return") is not None]
     drawdowns = [row["max_drawdown"] for row in rows if row.get("max_drawdown") is not None]
-    low, high = wilson_interval(hits, len(rows))
-    # The bootstrap is for display only; the permutation test below uses plain
-    # hit rates so a page load stays fast.
-    alpha_low, alpha_high = bootstrap_mean_ci(alphas) if len(alphas) >= 8 else (
-        (min(alphas), max(alphas)) if alphas else (0.0, 0.0)
+    tickers = len({row.get("ticker") for row in rows if row.get("ticker")})
+
+    rate = (hits / len(rows)) if rows else None
+    hit_ci = cluster_bootstrap_ci(
+        rows, lambda sample: sum(1 for row in sample if row.get("beat") == 1) / len(sample)
     )
+    clustered = hit_ci is not None
+    if hit_ci is None:
+        hit_ci = wilson_interval(hits, len(rows))
+
+    alpha_ci = None
+    if len(alphas) >= 8:
+        alpha_ci = cluster_bootstrap_ci(
+            [row for row in rows if row.get("alpha") is not None],
+            lambda sample: mean(row["alpha"] for row in sample),
+        )
+    if alpha_ci is None:
+        alpha_ci = bootstrap_mean_ci(alphas)
+
     return {
         "key": key or "all",
         "label": label or (key if key and key != "all" else "All recommendations"),
         "n": len(rows),
+        "tickers": tickers,
         "hits": hits,
-        "hit_rate": (hits / len(rows)) if rows else None,
-        "ci_low": low,
-        "ci_high": high,
+        "hit_rate": rate,
+        "ci_low": hit_ci[0],
+        "ci_high": hit_ci[1],
+        "ci_method": "ticker cluster bootstrap" if clustered else "Wilson",
         "mean_alpha": mean(alphas) if alphas else None,
         "median_alpha": median(alphas) if alphas else None,
-        "alpha_ci_low": alpha_low,
-        "alpha_ci_high": alpha_high,
+        "alpha_ci_low": alpha_ci[0],
+        "alpha_ci_high": alpha_ci[1],
         "mean_fwd": mean(fwds) if fwds else None,
         "mean_max_dd": mean(drawdowns) if drawdowns else None,
     }
@@ -136,10 +188,10 @@ def _group(rows: list[dict], name: str, key_fn) -> dict:
         buckets.setdefault(str(key), []).append(row)
     stats = [bucket_stats(group, key=key) for key, group in buckets.items()]
     stats.sort(key=lambda item: (-(item["hit_rate"] or 0), -item["n"]))
-    usable = [item for item in stats if item["n"] >= 8]
+    usable = [item for item in stats if item["n"] >= MIN_BUCKET_DISPLAY]
     spread = None
     if len(usable) >= 2:
-        spread = (max(item["hit_rate"] for item in usable) - min(item["hit_rate"] for item in usable))
+        spread = max(item["hit_rate"] for item in usable) - min(item["hit_rate"] for item in usable)
     return {"name": name, "buckets": stats, "spread": spread}
 
 
@@ -175,11 +227,24 @@ def _spread_for(rows: list[dict], key_fn) -> float | None:
     rates = [
         sum(1 for row in group if row.get("beat") == 1) / len(group)
         for group in buckets.values()
-        if len(group) >= 8
+        if len(group) >= MIN_BUCKET_DISPLAY
     ]
     if len(rates) < 2:
         return None
     return max(rates) - min(rates)
+
+
+def benjamini_hochberg(p_values: dict[str, float], q: float = FDR_Q) -> dict[str, float]:
+    """Adjusted p-values; a slice is a finding only when its adjusted value <= q."""
+    items = sorted(p_values.items(), key=lambda item: item[1])
+    count = len(items)
+    adjusted: dict[str, float] = {}
+    running = 1.0
+    for rank in range(count, 0, -1):
+        name, p_value = items[rank - 1]
+        running = min(running, p_value * count / rank)
+        adjusted[name] = min(1.0, running)
+    return adjusted
 
 
 GROUP_DEFINITIONS = {
@@ -201,9 +266,9 @@ GROUP_DEFINITIONS = {
     ),
     "news_tone": lambda row: _news_bucket(row["features"].get("news_sent_mean_30d")),
     "rec_burst": lambda row: _burst_bucket(row["features"].get("recs_last_30d")),
+    # Descriptive only: never tested, never promoted.
     "year": lambda row: row["rec_date"][:4],
 }
-
 
 PROMOTABLE_GROUPS = {
     "action",
@@ -222,19 +287,40 @@ PROMOTABLE_GROUPS = {
 def summarize(panel: list[dict], settings: Settings, horizon: int) -> dict:
     rows = [row for row in panel if row.get("beat") is not None and row.get("alpha") is not None]
     overall = bucket_stats(rows)
-    groups = {}
+    tickers = sorted({row.get("ticker") for row in rows if row.get("ticker")})
+    overall["tickers"] = len(tickers)
+    overall["effective_n"] = len(tickers)
+    base_ci = cluster_bootstrap_ci(
+        rows, lambda sample: sum(1 for row in sample if row.get("beat") == 1) / len(sample)
+    )
+    overall["base_rate_ci_low"] = base_ci[0] if base_ci else overall["ci_low"]
+    overall["base_rate_ci_high"] = base_ci[1] if base_ci else overall["ci_high"]
+    if base_ci:
+        if base_ci[0] > 0.5:
+            overall["vs_50"] = "above"
+        elif base_ci[1] < 0.5:
+            overall["vs_50"] = "below"
+        else:
+            overall["vs_50"] = "indistinguishable"
+
+    groups: dict[str, dict] = {}
+    p_values: dict[str, float] = {}
     for name, key_fn in GROUP_DEFINITIONS.items():
         group = _group(rows, name, key_fn)
-        # Only pre-registered slices are tested, and a calendar year is never
-        # one of them: year buckets are pure data mining, so they stay
-        # descriptive.
+        group["p_value"] = None
+        group["p_adjusted"] = None
         if name in PROMOTABLE_GROUPS and len(rows) >= settings.min_labels_for_analysis:
-            group["p_value"] = permutation_spread_test(rows, key_fn)
-        else:
-            group["p_value"] = None
+            p_value = permutation_spread_test(rows, key_fn)
+            group["p_value"] = p_value
+            if p_value is not None:
+                p_values[name] = p_value
         groups[name] = group
 
-    verdict = _verdict(rows, groups, settings)
+    adjusted = benjamini_hochberg(p_values)
+    for name, value in adjusted.items():
+        groups[name]["p_adjusted"] = value
+
+    verdict = _verdict(rows, groups, overall, settings)
     return {
         "horizon": horizon,
         "generated_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
@@ -243,10 +329,11 @@ def summarize(panel: list[dict], settings: Settings, horizon: int) -> dict:
         "groups": groups,
         "verdict": verdict,
         "censored": len(panel) - len(rows),
+        "thresholds": {"display": MIN_BUCKET_DISPLAY, "verdict": MIN_BUCKET_VERDICT, "fdr_q": FDR_Q},
     }
 
 
-def _verdict(rows: list[dict], groups: dict, settings: Settings) -> dict:
+def _verdict(rows: list[dict], groups: dict, overall: dict, settings: Settings) -> dict:
     n = len(rows)
     if n == 0:
         return {
@@ -266,57 +353,60 @@ def _verdict(rows: list[dict], groups: dict, settings: Settings) -> dict:
             "caveats": ["Too few outcomes to distinguish skill from luck."],
         }
 
-    base_rate = sum(1 for row in rows if row.get("beat") == 1) / n
-    candidates = []
-    for name, group in groups.items():
-        p_value = group.get("p_value")
-        if p_value is None or p_value > 0.10:
-            continue
-        for bucket in group["buckets"]:
-            if bucket["n"] < 20:
-                continue
-            if bucket["ci_low"] > base_rate:
-                candidates.append((name, bucket, p_value))
-    candidates.sort(key=lambda item: (-(item[1]["hit_rate"] - base_rate), -item[1]["n"]))
-
-    best = candidates[0] if candidates else None
-    strongest = max((group["spread"] or 0.0) for group in groups.values())
+    base_rate = (sum(1 for row in rows if row.get("beat") == 1) / n) if n else 0.0
     caveats = [
-        f"Base rate is {base_rate:.0%}: {sum(1 for r in rows if r.get('beat') == 1)} of {n} recommendations beat the benchmark.",
-        "Slices with fewer than 15 outcomes are hidden from this verdict on purpose.",
-        "Every comparison you look at costs statistical power; a single interesting slice among dozens is expected by chance.",
+        f"Base rate is {base_rate:.0%} ({sum(1 for r in rows if r.get('beat') == 1)} of {n} recommendations).",
+        f"{overall.get('tickers', 0)} distinct tickers carry these {n} outcomes; the intervals account for that clustering.",
+        f"Slices under {MIN_BUCKET_DISPLAY} outcomes are hidden, and a slice is only promoted when its "
+        f"Benjamini-Hochberg adjusted p-value is at most {FDR_Q}.",
+        "Calendar-year slices are descriptive only and never promoted.",
     ]
 
-    if best and strongest >= 0.15 and (best[2] is None or best[2] <= 0.10):
-        name, bucket, p_value = best
+    candidates = []
+    for name, group in groups.items():
+        adjusted = group.get("p_adjusted")
+        spread = group.get("spread")
+        if adjusted is None or adjusted > FDR_Q or spread is None or spread < 0.15:
+            continue
+        for bucket in group["buckets"]:
+            if bucket["n"] < MIN_BUCKET_VERDICT:
+                continue
+            if bucket["ci_low"] > base_rate:
+                candidates.append((name, bucket, adjusted))
+    candidates.sort(key=lambda item: (-(item[1]["hit_rate"] - base_rate), -item[1]["n"]))
+
+    if candidates:
+        name, bucket, adjusted = candidates[0]
         return {
             "level": "moderate",
             "headline": f"{bucket['label']} beat the benchmark {bucket['hit_rate']:.0%} of the time ({bucket['n']} cases)",
             "detail": (
                 f"That is {bucket['hit_rate'] - base_rate:+.0%} against the {base_rate:.0%} base rate, in the "
-                f"'{name}' slice. Seen in-sample; it still needs to hold up on recommendations the model has not "
-                "seen yet."
+                f"'{name}' slice, with a Benjamini-Hochberg adjusted p-value of {adjusted:.2f}. It was measured "
+                "out-of-sample only in the sense that the split is historical; it still needs to hold up on "
+                "future recommendations."
             ),
             "caveats": caveats,
         }
-    if best:
-        name, bucket, p_value = best
+
+    tested = [group for group in groups.values() if group.get("p_adjusted") is not None]
+    if not tested:
         return {
             "level": "weak",
-            "headline": "Some slices differ, but not enough to rely on",
+            "headline": "Not enough repeatable structure to test",
             "detail": (
-                f"The strongest usable slice was '{bucket['label']}' at {bucket['hit_rate']:.0%} "
-                f"({bucket['n']} cases) against a {base_rate:.0%} base rate. The difference is inside what "
-                "chance produces at this sample size."
+                f"Across {n} recommendations there was no slice with enough outcomes in every bucket to run a "
+                "permutation test. That is a sample-size limit, not a finding."
             ),
             "caveats": caveats,
         }
     return {
         "level": "weak",
-        "headline": "No slice separates from the base rate",
+        "headline": "No slice survives correction",
         "detail": (
-            f"Across {n} completed recommendations, every usable slice sits within noise of the {base_rate:.0%} "
-            "base rate. That is a real finding: so far, these features do not tell good recommendations from bad."
+            f"Across {n} recommendations, no slice both cleared the Benjamini-Hochberg threshold and separated "
+            f"from the {base_rate:.0%} base rate. That is a real finding: so far these features do not tell good "
+            "recommendations from bad."
         ),
         "caveats": caveats,
     }

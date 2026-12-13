@@ -2,11 +2,17 @@
 
 Deliberately heuristic: the app must work on whatever the subscriber's mailbox
 actually contains, and templates change. Every field carries evidence so the
-parse report can show *why* a recommendation was extracted, and low-confidence
-parses are surfaced for review instead of silently trusted.
+parse report can show *why* a recommendation was extracted.
 
 The parser is a pure function of (subject, sender, body) so it is cheap to test
 and cheap to re-run over a whole mailbox.
+
+Precision matters more than recall here. A missed recommendation shows up in the
+"no recommendation" list and can be added by hand; a newsletter headline such as
+"3 Stocks to Buy in a Recession" turned into a fabricated call silently poisons
+every number downstream. So a message needs *recommendation-specific* phrasing
+("our newest recommendation", "we're buying", "buy alert"), not merely the word
+"buy" next to a ticker.
 """
 
 from __future__ import annotations
@@ -16,7 +22,6 @@ from dataclasses import dataclass, field
 
 from .text import snippet, strip_urls
 
-# Services this app knows how to label. Extend freely; unknown strings are kept.
 SERVICES: dict[str, str] = {
     "stock advisor": "stock_advisor",
     "rule breakers": "rule_breakers",
@@ -35,7 +40,6 @@ ANALYSTS = [
     "Nick Rossolillo", "Jeremy Bowman", "Rachel Warren", "Keith Speights",
 ]
 
-# Uppercase tokens that look like tickers but are not.
 TICKER_STOPWORDS = {
     "CEO", "CFO", "COO", "CTO", "IPO", "USA", "USD", "ETF", "GDP", "AI", "API",
     "OK", "PS", "PE", "REIT", "NYSE", "NASDAQ", "SEC", "FED", "IRA", "ROI",
@@ -44,28 +48,56 @@ TICKER_STOPWORDS = {
     "NEW", "NOT", "BUY", "SELL", "HOLD", "ADD", "ALL", "OWN", "TOP", "BEST",
     "FOOL", "MOTLEY", "STOCK", "STOCKS", "ADVISOR", "RECOMMENDATION", "NOW",
     "JUST", "MORE", "WHY", "HOW", "WHAT", "THIS", "THAT", "WITH", "FROM",
+    "CLICK", "HERE", "READ", "VIEW", "FREE", "REPORT", "TODAY",
 }
 
-_ACTION_PATTERNS: list[tuple[str, list[str]]] = [
+# Only these count as an actual call. Each is a phrase a recommendation email
+# uses and a newsletter headline generally does not.
+_STRONG_ACTIONS: list[tuple[str, list[str]]] = [
     ("sell", [r"\bsell alert\b", r"\btime to sell\b", r"\bwe(?:'re| are) selling\b", r"\bsell(?:ing)? (?:your|all|the) (?:shares|position|stock)\b", r"\bexit (?:the )?position\b"]),
-    ("trim", [r"\btrim(?:ming)?\b", r"\bsell (?:half|a portion)\b", r"\btake (?:some )?profits\b"]),
+    ("trim", [r"\btrim(?:ming)? (?:our|your|the) (?:position|stake)\b", r"\bsell (?:half|a portion)\b", r"\btake (?:some )?profits\b"]),
     ("add", [r"\badd(?:ing)? to (?:your |the |our |my )?(?:position|stake|shares)\b", r"\bbuy more\b", r"\bdouble down\b", r"\bincreas(?:e|ing) (?:your |our )?(?:position|stake)\b"]),
-    ("buy", [r"\b(?:new|newest) (?:stock )?recommendation\b", r"\bnewest (?:stock advisor )?(?:stock )?(?:pick|recommendation)\b", r"\bnew pick\b", r"\bwe(?:'re| are) buying\b", r"\bwe (?:just )?bought\b", r"\bbought\b", r"\bbuy alert\b", r"\bbuy\b"]),
+    ("buy", [
+        r"\b(?:new|newest) (?:stock advisor )?(?:stock )?recommendation\b",
+        r"\bnewest (?:pick|recommendation)\b",
+        r"\bnew pick\b",
+        r"\bwe(?:'re| are) buying\b",
+        r"\bwe (?:just )?bought\b",
+        r"\b(?:just )?bought shares\b",
+        r"\bbuy alert\b",
+        r"\bour (?:latest|new) (?:pick|recommendation)\b",
+    ]),
+]
+
+_WEAK_ACTIONS: list[tuple[str, list[str]]] = [
+    ("sell", [r"\bsell(?:ing)?\b"]),
+    ("buy", [r"\bbuy(?:ing)?\b"]),
+]
+
+# Headlines that mention buying without making a call.
+_NON_RECOMMENDATION_CONTEXT = [
+    r"\bshould you (?:buy|sell)\b",
+    r"\bis [\w.$ -]{1,40} a (?:buy|sell)\b",
+    r"\b\d+ (?:stocks?|shares) to (?:buy|own|watch)\b",
+    r"\bstocks? to (?:buy|own|watch)\b",
+    r"\bbest stocks\b",
+    r"\btop stocks\b",
+    r"\bcould make you rich\b",
+    r"\bwhat to watch\b",
+    r"\bwhat to buy\b",
+    r"\bweekly news\b",
+    r"\bdon'?t buy\b",
+    r"\bnot a buy\b",
+    r"\bavoid\b",
 ]
 
 _TICKER_RES = [
-    # (NASDAQ: AAPL) or NASDAQ: AAPL
     re.compile(r"\(\s*(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*([A-Z]{1,5})\s*\)"),
     re.compile(r"\b(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*([A-Z]{1,5})\b"),
-    # $AAPL
     re.compile(r"\$([A-Z]{1,5})\b"),
-    # Apple (AAPL)
     re.compile(r"\b([A-Z][A-Za-z0-9&.,'\- ]{2,60}?)\s*\(\s*([A-Z]{1,5})\s*\)"),
-    # AAPL (Apple)  /  AAPL - Apple
     re.compile(r"\b([A-Z]{1,5})\s*(?:\(|-)\s*([A-Z][A-Za-z0-9&.,'\- ]{2,60})"),
-    # explicit label
     re.compile(r"\bticker(?:\s+symbol)?\s*[:=]\s*([A-Z]{1,5})\b", re.IGNORECASE),
-    # bare uppercase token, lowest confidence (validated by stopwords)
     re.compile(r"\b([A-Z]{2,5})\b"),
 ]
 
@@ -104,14 +136,20 @@ def detect_service(text: str) -> tuple[str | None, Evidence | None]:
     return None, None
 
 
-def detect_action(text: str) -> tuple[str | None, Evidence | None]:
+def detect_action(text: str) -> tuple[str | None, Evidence | None, bool]:
+    """Return (action, evidence, strong). Strong means recommendation phrasing."""
     lowered = text.lower()
-    for action, patterns in _ACTION_PATTERNS:
+    for action, patterns in _STRONG_ACTIONS:
         for pattern in patterns:
             match = re.search(pattern, lowered)
             if match:
-                return action, Evidence("action", f"matched '{match.group(0)}'")
-    return None, None
+                return action, Evidence("action", f"matched '{match.group(0)}'"), True
+    for action, patterns in _WEAK_ACTIONS:
+        for pattern in patterns:
+            match = re.search(pattern, lowered)
+            if match:
+                return action, Evidence("action-weak", f"only matched '{match.group(0)}'"), False
+    return None, None, False
 
 
 def _valid_ticker(candidate: str) -> bool:
@@ -122,10 +160,11 @@ def _valid_ticker(candidate: str) -> bool:
     )
 
 
-def detect_tickers(text: str, subject: str) -> tuple[list[str], list[Evidence]]:
-    """Collect ticker candidates with rough scores; explicit forms win."""
+def detect_tickers(text: str, subject: str) -> tuple[list[str], list[Evidence], bool]:
+    """Collect ticker candidates; also report whether any strong form matched."""
     scores: dict[str, float] = {}
     evidence: list[Evidence] = []
+    strong_ticker = False
 
     strong_patterns = len(_TICKER_RES) - 1
     for index, pattern in enumerate(_TICKER_RES):
@@ -134,7 +173,6 @@ def detect_tickers(text: str, subject: str) -> tuple[list[str], list[Evidence]]:
             groups = [g for g in match.groups() if g]
             if not groups:
                 continue
-            # The ticker is the last all-caps short group in the match.
             ticker = next(
                 (g for g in reversed(groups) if re.fullmatch(r"[A-Z]{1,5}", g) and _valid_ticker(g)),
                 None,
@@ -142,10 +180,11 @@ def detect_tickers(text: str, subject: str) -> tuple[list[str], list[Evidence]]:
             if not ticker:
                 continue
             scores[ticker] = max(scores.get(ticker, 0.0), weight)
-            label = match.group(0).strip()
             kind = "ticker" if index < strong_patterns else "ticker-weak"
+            if kind == "ticker":
+                strong_ticker = True
             if len(evidence) < 8:
-                evidence.append(Evidence(kind, f"matched '{label[:60]}'"))
+                evidence.append(Evidence(kind, f"matched '{match.group(0).strip()[:60]}'"))
 
     for match in _SUBJECT_TICKER_RE.finditer(subject):
         candidate = match.group(1)
@@ -153,16 +192,13 @@ def detect_tickers(text: str, subject: str) -> tuple[list[str], list[Evidence]]:
             scores[candidate] = scores.get(candidate, 0.0) + 1.0
 
     ordered = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
-    return [ticker for ticker, _ in ordered], evidence
+    return [ticker for ticker, _ in ordered], evidence, strong_ticker
 
 
 def detect_company(text: str, ticker: str) -> str | None:
     exchange = r"(?:(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*)?"
     patterns = [
-        # Shopify (NYSE: SHOP)  /  Shopify
-        # (SHOP)
         re.compile(rf"([A-Z][A-Za-z0-9&.,'\- ]{{2,60}}?)\s*\(\s*{exchange}{re.escape(ticker)}\s*\)"),
-        # SHOP (Shopify)  /  SHOP - Shopify
         re.compile(rf"\b{re.escape(ticker)}\s*(?:\(|-)\s*([A-Z][A-Za-z0-9&.,'\- ]{{2,60}})"),
     ]
     for pattern in patterns:
@@ -181,17 +217,32 @@ def detect_analyst(text: str) -> tuple[str | None, Evidence | None]:
     return None, None
 
 
+def _has_non_recommendation_context(text: str) -> str | None:
+    lowered = text.lower()
+    for pattern in _NON_RECOMMENDATION_CONTEXT:
+        match = re.search(pattern, lowered)
+        if match:
+            return match.group(0)
+    return None
+
+
 def parse_email(subject: str, sender: str, body: str) -> ParsedRecommendation | None:
     """Parse one email into a recommendation, or return None when nothing fits."""
     combined = f"{subject}\n{body}"
     cleaned = strip_urls(combined)
     service, service_ev = detect_service(cleaned)
-    action, action_ev = detect_action(cleaned)
-    tickers, ticker_ev = detect_tickers(cleaned, subject)
+    action, action_ev, strong_action = detect_action(cleaned)
+    tickers, ticker_ev, strong_ticker = detect_tickers(cleaned, subject)
     analyst, analyst_ev = detect_analyst(cleaned)
 
-    # Require an action and at least one ticker: a newsletter without a call is not a recommendation.
     if not action or not tickers:
+        return None
+
+    # A bare "buy" next to a ticker is a headline, not a call.
+    context = _has_non_recommendation_context(cleaned)
+    if context and not strong_action:
+        return None
+    if not strong_action and (not strong_ticker or context):
         return None
 
     ticker = tickers[0]
@@ -200,13 +251,12 @@ def parse_email(subject: str, sender: str, body: str) -> ParsedRecommendation | 
     confidence = 0.0
     evidence: list[Evidence] = []
     if action_ev:
-        confidence += 0.30
+        confidence += 0.30 if strong_action else 0.10
         evidence.append(action_ev)
     if service_ev:
         confidence += 0.15
         evidence.append(service_ev)
     if ticker_ev:
-        strong_ticker = any(item.kind == "ticker" for item in ticker_ev)
         confidence += 0.30 if strong_ticker else 0.10
         evidence.extend(ticker_ev[:2])
     if analyst_ev:
@@ -219,6 +269,10 @@ def parse_email(subject: str, sender: str, body: str) -> ParsedRecommendation | 
         confidence += 0.05
         evidence.append(Evidence("subject", f"ticker appears in the subject: {snippet(subject, ticker, 60)}"))
     confidence = round(min(confidence, 0.99), 2)
+
+    # Weak-only parses must still clear a real bar, and never clear a low one.
+    if not strong_action and confidence < 0.6:
+        return None
 
     return ParsedRecommendation(
         ticker=ticker,

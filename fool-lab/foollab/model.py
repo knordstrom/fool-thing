@@ -3,9 +3,19 @@
 Why not a gradient-boosted forest? With a personal recommendation history the
 reasonable sample size is in the hundreds. A regularized linear model on a
 handful of standardized features is about the most that can be fitted without
-memorising noise, and its coefficients produce an explanation the user can
-argue with. Walk-forward evaluation keeps the reported numbers honest: every
-prediction is made by a model that had not seen that recommendation.
+memorising noise, and its coefficients produce an explanation the user can argue
+with.
+
+Two choices exist to keep the reported numbers honest:
+
+* **Purged walk-forward evaluation.** A recommendation's label runs up to 504
+  trading days forward, so training rows whose outcome window overlaps the test
+  period would leak future returns into the "out-of-sample" score. Every fold
+  therefore trains only on rows whose label window closed before the first test
+  recommendation.
+* **No class reweighting.** `class_weight="balanced"` turns `predict_proba`
+  into a reweighted score whose values no longer mean "probability of beating
+  the benchmark". The base rate is the honest prior, so the model keeps it.
 """
 
 from __future__ import annotations
@@ -24,9 +34,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .config import Settings
-from .dataset import NUMERIC_FEATURES, feature_vector, labelled_rows
+from .dataset import feature_vector, labelled_rows
+from .market.features import NUMERIC_FEATURES
 
-MODEL_VERSION = 1
+MODEL_VERSION = 2
 
 
 @dataclass
@@ -67,12 +78,13 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
     X = _matrix(rows_sorted)
     y = np.array([1 if row["beat"] == 1 else 0 for row in rows_sorted])
 
-    predictions = _walk_forward(X, y, min_train=min(40, max(20, len(rows_sorted) // 3)))
+    predictions = _walk_forward(rows_sorted, X, y, min_train=min(40, max(20, len(rows_sorted) // 3)))
     metrics = _metrics(y[predictions["mask"]], predictions["probs"][predictions["mask"]])
     metrics["folds"] = predictions["folds"]
+    metrics["fold_details"] = predictions["fold_details"]
+    metrics["purge"] = "train rows whose label window closed before the test period"
 
     pipeline = _fit_pipeline(X, y)
-    coefficients = _coefficients(pipeline)
     artifact = {
         "version": MODEL_VERSION,
         "horizon": horizon,
@@ -80,13 +92,16 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
         "trained_until": rows_sorted[-1]["rec_date"],
         "created_at": datetime.now(tz=UTC).isoformat(timespec="seconds"),
         "features": list(NUMERIC_FEATURES),
-        "coefficients": coefficients,
+        "coefficients": _coefficients(pipeline),
         "intercept": float(pipeline.named_steps["model"].intercept_[0]),
         "imputer_medians": [float(v) for v in pipeline.named_steps["impute"].statistics_],
         "scaler_mean": [float(v) for v in pipeline.named_steps["scale"].mean_],
         "scaler_scale": [float(v) if v else 1.0 for v in pipeline.named_steps["scale"].scale_],
         "metrics": metrics,
         "base_rate": float(y.mean()),
+        # Out-of-fold alpha by predicted-probability band; the ranking page uses
+        # these instead of in-sample numbers.
+        "alpha_bands": _alpha_bands(rows_sorted, predictions),
     }
 
     conn.execute(
@@ -110,57 +125,126 @@ def _fit_pipeline(X: np.ndarray, y: np.ndarray) -> Pipeline:
             # coefficients always line up with NUMERIC_FEATURES.
             ("impute", SimpleImputer(strategy="median", keep_empty_features=True)),
             ("scale", StandardScaler()),
-            ("model", LogisticRegression(C=0.5, class_weight="balanced", max_iter=2000, random_state=7)),
+            ("model", LogisticRegression(C=0.5, max_iter=2000, random_state=7)),
         ]
     )
     pipeline.fit(X, y)
     return pipeline
 
 
-def _walk_forward(X: np.ndarray, y: np.ndarray, *, min_train: int) -> dict:
-    """Expanding-window evaluation: train on the past, predict the next block."""
+def _walk_forward(rows: list[dict], X: np.ndarray, y: np.ndarray, *, min_train: int) -> dict:
+    """Purged expanding-window evaluation.
+
+    A training row is eligible only if its label window closed before the first
+    recommendation of the test block. Without that purge the model trains on
+    returns that overlap the outcomes it is scored on.
+    """
     n = len(y)
     probs = np.full(n, np.nan)
     mask = np.zeros(n, dtype=bool)
-    folds = 0
+    fold_details: list[dict] = []
     train_end = max(min_train, 1)
     block = max(10, n // 6)
     while train_end < n - 5:
         test_end = min(n, train_end + block)
-        X_train, y_train = X[:train_end], y[:train_end]
-        X_test, y_test = X[train_end:test_end], y[train_end:test_end]
-        if len(np.unique(y_train)) == 2 and len(y_test) > 0:
-            try:
-                pipeline = _fit_pipeline(X_train, y_train)
-                probs[train_end:test_end] = pipeline.predict_proba(X_test)[:, 1]
-                mask[train_end:test_end] = True
-                folds += 1
-            except Exception:
-                pass
+        test_start = rows[train_end]["rec_date"]
+        eligible = [
+            index
+            for index in range(train_end)
+            if rows[index].get("exit_date") and rows[index]["exit_date"] < test_start
+        ]
+        if len(eligible) >= max(20, min_train // 2):
+            X_train = X[eligible]
+            y_train = y[eligible]
+            if len(np.unique(y_train)) == 2:
+                try:
+                    pipeline = _fit_pipeline(X_train, y_train)
+                    probs[train_end:test_end] = pipeline.predict_proba(X[train_end:test_end])[:, 1]
+                    mask[train_end:test_end] = True
+                    fold_details.append(
+                        {
+                            "n_train": int(len(eligible)),
+                            "n_test": int(test_end - train_end),
+                            "test_start": test_start,
+                            "test_end": rows[test_end - 1]["rec_date"],
+                        }
+                    )
+                except Exception as exc:  # a degenerate fold must not abort training
+                    fold_details.append({"error": str(exc)[:120], "test_start": test_start})
         train_end = test_end
-    return {"probs": probs, "mask": mask, "folds": folds}
+    return {"probs": probs, "mask": mask, "folds": len(fold_details), "fold_details": fold_details}
 
 
 def _metrics(y_true: np.ndarray, probs: np.ndarray) -> dict:
     if len(y_true) == 0:
-        return {"auc": None, "brier": None, "accuracy": None, "top_decile_lift": None, "n_test": 0}
+        # No fold could be scored (all labels overlapped the test periods).
+        # Keep the same keys so every consumer can render an honest gap.
+        return {
+            "auc": None,
+            "brier": None,
+            "accuracy": None,
+            "base_rate_test": None,
+            "mean_prediction": None,
+            "calibration_gap": None,
+            "top_decile_hit_rate": None,
+            "top_decile_lift": None,
+            "top_decile_note": "none",
+            "top_decile_n": 0,
+            "n_test": 0,
+        }
     auc = float(roc_auc_score(y_true, probs)) if len(np.unique(y_true)) == 2 else None
     predicted = (probs >= 0.5).astype(int)
     accuracy = float((predicted == y_true).mean())
     brier = float(brier_score_loss(y_true, probs))
     base = float(y_true.mean())
-    top_n = max(5, int(math.ceil(len(probs) * 0.1)))
-    order = np.argsort(-probs)[:top_n]
+    top_n = int(math.ceil(len(probs) * 0.1))
+    top_note = "top decile" if top_n >= 5 else f"top {top_n}"
+    order = np.argsort(-probs)[: max(top_n, 5)]
     top_rate = float(y_true[order].mean())
     return {
         "auc": auc,
         "brier": brier,
         "accuracy": accuracy,
         "base_rate_test": base,
+        "mean_prediction": float(probs.mean()),
+        "calibration_gap": float(probs.mean() - base),
         "top_decile_hit_rate": top_rate,
         "top_decile_lift": (top_rate - base) if base else None,
+        "top_decile_note": top_note,
+        "top_decile_n": int(len(order)),
         "n_test": int(len(y_true)),
     }
+
+
+def _alpha_bands(rows: list[dict], predictions: dict) -> list[dict]:
+    """Mean out-of-fold alpha in each predicted-probability quintile."""
+    scored = [
+        (float(predictions["probs"][index]), float(rows[index]["alpha"]))
+        for index in range(len(rows))
+        if predictions["mask"][index] and rows[index].get("alpha") is not None
+    ]
+    if len(scored) < 20:
+        return []
+    scored.sort()
+    bands = 5
+    size = max(1, len(scored) // bands)
+    table = []
+    for index in range(bands):
+        chunk = scored[index * size : (index + 1) * size] if index < bands - 1 else scored[index * size :]
+        if not chunk:
+            continue
+        probabilities = [item[0] for item in chunk]
+        alphas = [item[1] for item in chunk]
+        table.append(
+            {
+                "low": min(probabilities),
+                "high": max(probabilities),
+                "centre": sum(probabilities) / len(probabilities),
+                "n": len(chunk),
+                "mean_alpha": sum(alphas) / len(alphas),
+            }
+        )
+    return table
 
 
 def _coefficients(pipeline: Pipeline) -> dict[str, float]:

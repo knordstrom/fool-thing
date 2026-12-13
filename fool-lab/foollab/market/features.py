@@ -2,9 +2,13 @@
 
 The one rule that matters: nothing here may use a bar dated on or after the
 entry date. Trailing windows end at the last bar *before* entry, so a
-recommendation cannot be scored with knowledge of its own outcome. The test
-suite pins this down by adding a violent future price move and asserting the
-features do not change.
+recommendation cannot be scored with knowledge of its own outcome. Benchmark
+statistics are date-aligned rather than index-aligned, because the two series
+can have different holidays or missing days; index alignment would silently
+read benchmark bars from after entry.
+
+`tests/test_features.py` pins both properties down by tampering with future
+prices on each series in turn and asserting the features do not move.
 """
 
 from __future__ import annotations
@@ -47,6 +51,13 @@ class Bars:
                 return index
         return None
 
+    def index_after(self, iso_date: str) -> int | None:
+        """First index strictly after iso_date: the next trading day's close."""
+        for index, value in enumerate(self.dates):
+            if value > iso_date:
+                return index
+        return None
+
     def index_before(self, iso_date: str) -> int:
         """Highest index strictly before iso_date, or -1."""
         result = -1
@@ -78,22 +89,37 @@ def _daily_returns(values: list[float], end: int, window: int) -> list[float]:
     return out
 
 
-def _beta(asset: list[float], bench: list[float], end: int, window: int) -> float | None:
-    asset_returns = _daily_returns(asset, end, window)
-    bench_returns = _daily_returns(bench, end, window)
-    size = min(len(asset_returns), len(bench_returns))
-    if size < 20:
+def _aligned_beta(asset: Bars, bench: Bars, entry_date: str, window: int) -> float | None:
+    """Beta on dates both series share, all strictly before entry."""
+    bench_returns: dict[str, float] = {}
+    for index in range(1, len(bench.adj)):
+        if bench.dates[index] >= entry_date:
+            break
+        previous = bench.adj[index - 1]
+        if previous > 0:
+            bench_returns[bench.dates[index]] = bench.adj[index] / previous - 1.0
+
+    pairs: list[tuple[float, float]] = []
+    for index in range(1, len(asset.adj)):
+        if asset.dates[index] >= entry_date:
+            break
+        previous = asset.adj[index - 1]
+        benchmark_return = bench_returns.get(asset.dates[index])
+        if previous > 0 and benchmark_return is not None:
+            pairs.append((asset.adj[index] / previous - 1.0, benchmark_return))
+    pairs = pairs[-window:]
+    if len(pairs) < 20:
         return None
-    asset_returns = asset_returns[-size:]
-    bench_returns = bench_returns[-size:]
-    bench_mean = mean(bench_returns)
+
+    asset_returns = [pair[0] for pair in pairs]
+    benchmark_returns = [pair[1] for pair in pairs]
+    size = len(pairs)
     asset_mean = mean(asset_returns)
-    variance = sum((b - bench_mean) ** 2 for b in bench_returns) / (size - 1)
+    bench_mean = mean(benchmark_returns)
+    variance = sum((b - bench_mean) ** 2 for b in benchmark_returns) / (size - 1)
     if variance <= 0:
         return None
-    covariance = sum(
-        (a - asset_mean) * (b - bench_mean) for a, b in zip(asset_returns, bench_returns, strict=True)
-    ) / (size - 1)
+    covariance = sum((a - asset_mean) * (b - bench_mean) for a, b in zip(asset_returns, benchmark_returns, strict=True)) / (size - 1)
     return covariance / variance
 
 
@@ -113,16 +139,16 @@ def _max_drawdown(values: list[float], end: int, window: int) -> float | None:
 def compute_features(
     *,
     ticker: str,
-    entry_index: int,
+    entry_date: str,
     bars: Bars,
     bench: Bars,
-    bench_entry_index: int,
     news: list[dict] | None = None,
+    news_available: bool = False,
     prior_rec_dates: list[str] | None = None,
     rec_date: str,
 ) -> dict[str, float | None]:
-    """Trailing features available at the close before `entry_index`."""
-    end = entry_index - 1  # last bar known before entry
+    """Trailing features available at the close before `entry_date`."""
+    end = bars.index_before(entry_date)
     if end < 20:
         return {}
 
@@ -145,8 +171,8 @@ def compute_features(
     features["above_ma50"] = _above_ma(close, end, 50)
     features["above_ma200"] = _above_ma(close, end, 200)
 
-    bench_end = bench_entry_index - 1
-    features["beta_252"] = _beta(adj, bench.adj, end, 252) if bench_end >= 0 else None
+    bench_end = bench.index_before(entry_date)
+    features["beta_252"] = _aligned_beta(bars, bench, entry_date, 252)
     features["bench_ret_3m"] = _ret(bench.adj, bench_end, 63) if bench_end >= 20 else None
     features["bench_above_ma200"] = _above_ma(bench.close, bench_end, 200) if bench_end >= 0 else None
 
@@ -157,13 +183,14 @@ def compute_features(
     dollar = [c * v for c, v in zip(window_close, window_volume, strict=True) if v]
     features["log_dollar_vol_60d"] = math.log10(mean(dollar)) if dollar and mean(dollar) > 0 else None
 
-    if news:
-        window = [item for item in news if item.get("sentiment") is not None]
-        features["news_count_30d"] = float(len(news))
+    if news_available:
+        window = [item for item in (news or []) if item.get("sentiment") is not None]
+        features["news_count_30d"] = float(len(news or []))
         features["news_sent_mean_30d"] = mean(item["sentiment"] for item in window) if window else None
         features["news_sent_std_30d"] = pstdev(item["sentiment"] for item in window) if len(window) > 1 else None
     else:
-        features["news_count_30d"] = 0.0
+        # None means "not available", which is different from "there was no news".
+        features["news_count_30d"] = None
         features["news_sent_mean_30d"] = None
         features["news_sent_std_30d"] = None
 

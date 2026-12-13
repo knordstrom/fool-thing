@@ -71,10 +71,10 @@
 <section class="card">
   <h2>How the parser reads mail</h2>
   <ul class="caveats">
-    <li>The recommendation date is the email's date, and the entry price is the next trading day's close.</li>
-    <li>A message needs both an action word (buy, add, sell, trim) and a recognizable ticker to become a row.</li>
+    <li>The recommendation date is the email's date. Entry is the first close <em>strictly after</em> that date, because the email's time of day is unknown.</li>
+    <li>A message needs recommendation phrasing ("our newest recommendation", "we're buying", "buy alert") and a recognizable ticker. A headline that merely says "buy" is ignored.</li>
     <li>Tracking links are stripped before ticker detection, because they contain random capital letters.</li>
-    <li>Nothing is inferred about position size or your personal allocation.</li>
+    <li>Nothing is inferred about position size or your personal allocation. Recommendations without usable prices are kept and marked unpriceable rather than dropped.</li>
   </ul>
 </section>
 {% endblock %}
