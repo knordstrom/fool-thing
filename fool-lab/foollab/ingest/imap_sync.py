@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import imaplib
 import sqlite3
+from datetime import date
 from email import message_from_bytes
 from pathlib import Path
 
@@ -27,8 +28,28 @@ def _decode_header(value: bytes | str | None) -> str | None:
     return value
 
 
-def sync_imap(conn: sqlite3.Connection, settings: Settings, *, limit: int = 2000) -> dict[str, int]:
-    """Fetch messages matching FOOL_LAB_IMAP_SEARCH and store new ones."""
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def imap_date(value: date) -> str:
+    """IMAP's locale-independent date form, e.g. 01-Jan-2020."""
+    return f"{value.day:02d}-{_MONTHS[value.month - 1]}-{value.year}"
+
+
+def sync_imap(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    limit: int = 2000,
+    since: date | None = None,
+) -> dict[str, object]:
+    """Fetch messages matching FOOL_LAB_IMAP_SEARCH and store new ones.
+
+    `since` narrows the IMAP search to messages on or after that date, which is
+    how an older stretch of the mailbox is backfilled. A backfill fetches the
+    whole window rather than the newest `limit` messages, otherwise the oldest
+    interested messages would still be the ones left behind.
+    """
     if not settings.imap_configured:
         raise RuntimeError(
             "IMAP is not configured. Set FOOL_LAB_IMAP_HOST, FOOL_LAB_IMAP_USER and "
@@ -41,7 +62,7 @@ def sync_imap(conn: sqlite3.Connection, settings: Settings, *, limit: int = 2000
     else:
         client = imaplib.IMAP4(settings.imap_host, settings.imap_port)
 
-    stats = {"fetched": 0, "inserted": 0, "recommendations": 0}
+    stats: dict[str, object] = {"fetched": 0, "inserted": 0, "recommendations": 0}
     settings.raw_mail_dir.mkdir(parents=True, exist_ok=True)
     try:
         client.login(settings.imap_user or "", settings.imap_password or "")
@@ -49,12 +70,19 @@ def sync_imap(conn: sqlite3.Connection, settings: Settings, *, limit: int = 2000
         if status != "OK":
             raise RuntimeError(f"cannot select folder {settings.imap_folder!r}")
 
-        status, data = client.search(None, settings.imap_search)
+        search = settings.imap_search
+        if since is not None:
+            search = f"({search}) SINCE {imap_date(since)}"
+        status, data = client.search(None, search)
         if status != "OK":
-            raise RuntimeError(f"IMAP search failed: {settings.imap_search!r}")
+            raise RuntimeError(f"IMAP search failed: {search!r}")
 
         ids = (data[0] or b"").split()
-        for num in ids[-limit:]:
+        if since is None:
+            ids = ids[-limit:]
+        else:
+            stats["since"] = since.isoformat()
+        for num in ids:
             status, parts = client.fetch(num, "(RFC822)")
             if status != "OK" or not parts:
                 continue

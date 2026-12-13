@@ -211,6 +211,7 @@ class FakeIMAP:
         self.port = port
         self.logged_out = False
         self.selected: tuple | None = None
+        self.searches: list[str] = []
         FakeIMAP.instances.append(self)
 
     def login(self, user, password):
@@ -221,6 +222,7 @@ class FakeIMAP:
         return ("OK", [b"1"])
 
     def search(self, charset, query):
+        self.searches.append(query)
         return ("OK", [b"1 2"])
 
     def fetch(self, num, spec):
@@ -416,3 +418,24 @@ def test_store_recommendation_is_idempotent(conn):
     first = store_recommendation(conn, email_id=email_id, rec_date="2024-01-02", parsed=parsed)
     second = store_recommendation(conn, email_id=email_id, rec_date="2024-01-02", parsed=parsed)
     assert first is not None and second is None
+
+
+def test_imap_date_is_locale_independent():
+    from foollab.ingest.imap_sync import imap_date
+
+    assert imap_date(date(2020, 1, 2)) == "02-Jan-2020"
+    assert imap_date(date(2024, 12, 31)) == "31-Dec-2024"
+
+
+def test_imap_sync_since_filters_and_fetches_the_whole_window(conn, settings, monkeypatch):
+    FakeIMAP.instances.clear()
+    monkeypatch.setattr("foollab.ingest.imap_sync.imaplib.IMAP4_SSL", FakeIMAP)
+    settings.imap_host, settings.imap_user, settings.imap_password = "h", "u", "p"
+    stats = sync_imap(conn, settings, limit=1, since=date(2020, 1, 15))
+    query = FakeIMAP.instances[0].searches[0]
+    assert query.startswith('(FROM "fool.com")') and "SINCE 15-Jan-2020" in query
+    assert stats["since"] == "2020-01-15"
+    # limit=1 is ignored for a backfill: both ids are attempted, or the older
+    # message would never be fetched.
+    assert stats["fetched"] == 1
+    assert stats["inserted"] == 1

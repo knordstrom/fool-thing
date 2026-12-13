@@ -108,3 +108,30 @@ def test_demo_cli_refuses_a_database_with_real_data(cli_env, demo_prices, capsys
     assert "Traceback" not in captured.err
     with session(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == before
+
+
+def test_sync_since_is_passed_to_imap(cli_env, monkeypatch):
+    captured = {}
+
+    def fake_sync(conn, settings, *, limit=2000, since=None):
+        captured.update(limit=limit, since=since)
+        return {"fetched": 0}
+
+    monkeypatch.setattr("foollab.cli.sync_imap", fake_sync)
+    assert main(["sync", "--since", "2020-01-02"]) == 0
+    assert captured["since"] == date(2020, 1, 2)
+
+
+def test_sync_since_rejects_a_future_date(cli_env, monkeypatch, capsys):
+    def fake_sync(*args, **kwargs):
+        raise AssertionError("sync must not run")
+
+    monkeypatch.setattr("foollab.cli.sync_imap", fake_sync)
+    future = (date.today() + timedelta(days=1)).isoformat()
+    assert main(["sync", "--since", future]) == 2
+    assert "future" in capsys.readouterr().err
+
+
+def test_sync_since_rejects_a_malformed_date(cli_env):
+    with pytest.raises(SystemExit):
+        main(["sync", "--since", "not-a-date"])

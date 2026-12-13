@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -490,13 +490,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/pipeline/run/{step}")
-    def pipeline_run(step: str, request: Request) -> RedirectResponse:
+    async def pipeline_run(step: str, request: Request) -> RedirectResponse:
         _require_same_origin(request)
         if step not in [*STEP_IDS, "all"]:
             raise HTTPException(status_code=404, detail="unknown step")
+
+        since: date | None = None
+        if step == "sync":
+            form = await request.form()
+            raw = str(form.get("since") or "").strip()
+            if raw:
+                try:
+                    since = date.fromisoformat(raw)
+                except ValueError:
+                    return RedirectResponse(
+                        url=f"/pipeline?msg={quote('invalid since date; use YYYY-MM-DD')}", status_code=303
+                    )
+                if since > date.today():
+                    return RedirectResponse(
+                        url=f"/pipeline?msg={quote('since must be a past date')}", status_code=303
+                    )
         try:
-            start_step(step, settings)
-            message = f"{step} started"
+            start_step(step, settings, since=since)
+            message = f"{step} started" + (f" since {since.isoformat()}" if since else "")
         except PipelineBusy as exc:
             message = str(exc)
         return RedirectResponse(url=f"/pipeline?msg={quote(message)}", status_code=303)

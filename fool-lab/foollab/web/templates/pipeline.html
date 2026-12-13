@@ -31,6 +31,17 @@
 </div>
 
 <section class="card">
+  <h2>Backfill older mail</h2>
+  <p class="muted small">Fetch every matching Fool email on or after a past date, so older recommendations enter the
+    database. The sync is read-only, already-stored messages are skipped, and a date with no results changes nothing.</p>
+  <form method="post" action="/pipeline/run/sync" class="button-row">
+    <label class="small" for="since">Since</label>
+    <input type="date" id="since" name="since" required>
+    <button class="btn" type="submit" {{ 'disabled' if pipeline.busy }}>Sync since date</button>
+  </form>
+</section>
+
+<section class="card">
   <h2>Steps</h2>
   <table class="steps-table">
     <thead><tr><th>Step</th><th>Status</th><th>Last run</th><th>Result</th><th></th></tr></thead>
