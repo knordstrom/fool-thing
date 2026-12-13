@@ -15,6 +15,7 @@ through CSS variables. Every chart is paired with its numbers in a table.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,6 +45,7 @@ from . import charts
 
 WEB_DIR = Path(__file__).resolve().parent
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 TEMPLATES.env.globals.update(app_name=APP_NAME, version=__version__)
 
@@ -251,6 +253,39 @@ def _preflight(conn: sqlite3.Connection, settings: Settings) -> list[dict]:
             "tone": "warn" if not model_row else "ok",
         },
     ]
+
+
+def _ticker_mentions(conn: sqlite3.Connection, symbol: str, linked_ids: list[int]) -> list[dict]:
+    """Emails that mention the symbol as a token, not as a substring.
+
+    LIKE narrows the candidate set but is only a prefilter: short symbols such as
+    "A" or "IT" occur inside ordinary words, and wildcards would broaden the
+    match. The pattern is escaped, linked emails are excluded in SQL, and a
+    word-boundary regex decides what actually mentions the ticker.
+    """
+    # SYMBOL_RE already rejects wildcards, so LIKE cannot be broadened here; the
+    # regex below is what decides whether the symbol is actually mentioned.
+    pattern = f"%{symbol}%"
+    excluded = ""
+    args: list = [pattern, pattern]
+    if linked_ids:
+        placeholders = ",".join("?" for _ in linked_ids)
+        excluded = f" AND id NOT IN ({placeholders})"
+        args.extend(linked_ids)
+    candidates = conn.execute(
+        "SELECT * FROM emails WHERE (subject LIKE ? OR body LIKE ?)"
+        f"{excluded} ORDER BY received_at DESC LIMIT 500",
+        tuple(args),
+    ).fetchall()
+    boundary = re.compile(rf"\b{re.escape(symbol)}\b", re.IGNORECASE)
+    matches = []
+    for row in candidates:
+        haystack = f"{row['subject'] or ''}\n{row['body'] or ''}"
+        if boundary.search(haystack):
+            matches.append(dict(row))
+        if len(matches) >= 50:
+            break
+    return matches
 
 
 # ---------------------------------------------------------------- app
@@ -499,31 +534,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/tickers/{ticker}", response_class=HTMLResponse)
     def ticker_page(request: Request, ticker: str) -> HTMLResponse:
         symbol = ticker.upper()
+        if not SYMBOL_RE.match(symbol):
+            return render(request, "missing.html", what=f"history for {ticker}")
+
         with session(settings.db_path) as conn:
-            panel = load_panel(conn, settings.default_horizon)
-            calls = [row for row in panel if row["ticker"] == symbol]
+            # Left joins throughout: a call without features or a label must
+            # still appear, exactly as it does on the calls page.
+            calls = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT r.*, r.id AS rec_id, f.entry_date, l.alpha, l.beat,"
+                    " e.subject AS email_subject, e.received_at AS email_received"
+                    " FROM recommendations r"
+                    " LEFT JOIN features f ON f.rec_id = r.id"
+                    " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = ?"
+                    " LEFT JOIN emails e ON e.id = r.email_id"
+                    " WHERE r.ticker = ? ORDER BY r.rec_date DESC",
+                    (settings.default_horizon, symbol),
+                ).fetchall()
+            ]
             linked = [
                 dict(row)
                 for row in conn.execute(
                     "SELECT DISTINCT e.* FROM emails e JOIN recommendations r ON r.email_id = e.id"
-                    " WHERE r.ticker = ? ORDER BY e.received_at DESC",
+                    " WHERE r.ticker = ? ORDER BY e.received_at DESC LIMIT 100",
                     (symbol,),
                 ).fetchall()
             ]
-            linked_ids = {row["id"] for row in linked}
-            pattern = f"%{symbol}%"
-            mentions = [
-                dict(row)
-                for row in conn.execute(
-                    "SELECT * FROM emails WHERE subject LIKE ? OR body LIKE ?"
-                    " ORDER BY received_at DESC LIMIT 50",
-                    (pattern, pattern),
-                ).fetchall()
-                if row["id"] not in linked_ids
-            ]
+            linked_ids = [int(row["id"]) for row in linked]
+            mentions = _ticker_mentions(conn, symbol, linked_ids)
             decisions = {row["rec_id"]: dict(row) for row in conn.execute("SELECT * FROM decisions").fetchall()}
             if not calls and not linked and not mentions:
                 return render(request, "missing.html", what=f"history for {symbol}")
+
         company = next((row.get("company") for row in calls if row.get("company")), None)
         labelled = [row for row in calls if row.get("alpha") is not None]
         return render(
