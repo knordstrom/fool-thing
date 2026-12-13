@@ -53,12 +53,22 @@ cp .env.example .env              # fill in IMAP, or skip and use mbox/CSV
 The weekly job (also the *Run weekly* button) is `../.venv/bin/python -m foollab weekly`; add it to
 cron with the line the Pipeline page prints.
 
-The demo writes **synthetic** prices. The dashboard, priority page, and evidence page all flag them,
-and any conclusion from the demo is a conclusion about a random walk, not about the Motley Fool. It is
-repeatable: a second run replaces its own rows instead of duplicating them. It refuses to run against a
-database that holds real recommendations or real prices, so keep it in its own file with
-`--db data/demo.db` rather than mixing it into `data/fool_lab.db`. It does not train a model
-(synthetic prices are for exploring the interface, never for fitting), so its ranking shows no scores.
+The demo's **recommendations are fictional, but its prices are real**: it fetches historical
+data from Yahoo Finance for every ticker in its fixed list (`AAPL`, `MSFT`, `NVDA`, `SHOP`, `CRWD`,
+`MELI`, `AMZN`, `GOOGL`, `NET`, `DDOG`, `ZS`, `TSLA`, plus `SPY`) and never generates synthetic bars.
+A ticker that cannot be priced aborts the demo with its name in the error rather than being filled
+in; there is no synthetic fallback. Because the prices are historical, the demo can train and rank —
+its scores are about those fictional calls measured against real market moves, not about the Motley
+Fool.
+
+Every demo ticker and the benchmark must be Yahoo-sourced: cached FRED or CSV prices for them are
+refused rather than used, and synthetic rows are deleted before fetching.
+
+The demo owns its database: a second run replaces its own rows instead of duplicating them, and it
+refuses to run beside recommendations it did not create or prices for tickers outside its list. Keep
+it in its own file (`--db data/demo.db`) rather than mixing it into `data/fool_lab.db`. A failed
+fetch leaves the previous recommendations in place, though any synthetic prices from an older demo
+run are removed before the fetch.
 
 ## Using your own mail
 
