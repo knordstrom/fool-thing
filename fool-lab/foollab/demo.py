@@ -40,6 +40,10 @@ DEMO_TICKERS = [
 ]
 DEMO_ANALYSTS = ["David Gardner", "Tom Gardner", "Ron Gross", "Brian Feroldi", "Emily Flippen", "Jason Moser"]
 DEMO_EVIDENCE = '[{"kind": "source", "detail": "demo recommendation"}]'
+# Demo rows written before the marker changed must still be recognized, or an
+# existing demo database could never be refreshed.
+DEMO_EVIDENCE_LEGACY = '[{"kind": "source", "detail": "synthetic demo row"}]'
+DEMO_MARKERS = (DEMO_EVIDENCE, DEMO_EVIDENCE_LEGACY)
 DEMO_SYMBOLS = [ticker for ticker, _ in DEMO_TICKERS]
 
 
@@ -63,8 +67,9 @@ def _refuse_to_mix(conn: sqlite3.Connection, benchmark: str) -> None:
     run refreshes them from the real provider.
     """
     foreign_recommendations = conn.execute(
-        "SELECT COUNT(*) FROM recommendations WHERE evidence IS NULL OR evidence <> ?",
-        (DEMO_EVIDENCE,),
+        "SELECT COUNT(*) FROM recommendations"
+        " WHERE evidence IS NULL OR evidence NOT IN (?, ?)",
+        DEMO_MARKERS,
     ).fetchone()[0]
     universe = [*DEMO_SYMBOLS, benchmark.upper()]
     placeholders = ",".join("?" for _ in universe)
@@ -87,12 +92,31 @@ def _clear_previous_demo(conn: sqlite3.Connection) -> None:
     predictions. The demo owns the run history of its database; a row for a run
     that is still in flight is preserved.
     """
-    conn.execute("DELETE FROM recommendations WHERE evidence = ?", (DEMO_EVIDENCE,))
+    conn.execute(
+        f"DELETE FROM recommendations WHERE evidence IN ({','.join('?' for _ in DEMO_MARKERS)})",
+        DEMO_MARKERS,
+    )
     conn.execute("DELETE FROM emails WHERE source = 'demo'")
-    placeholders = ",".join("?" for _ in DEMO_SYMBOLS)
-    conn.execute(f"DELETE FROM prices WHERE ticker IN ({placeholders})", tuple(DEMO_SYMBOLS))
     conn.execute("DELETE FROM runs")
     conn.execute("DELETE FROM pipeline_runs WHERE status <> 'running'")
+    conn.commit()
+
+
+def _universe(settings: Settings) -> list[str]:
+    return [*DEMO_SYMBOLS, settings.benchmark.upper()]
+
+
+def _drop_invalid_prices(conn: sqlite3.Connection, universe: list[str]) -> None:
+    """Delete synthetic rows for the demo universe before fetching.
+
+    A stale synthetic row would otherwise satisfy the cache check and prevent a
+    real fetch. Only synthetic rows are deleted; real sources are never removed.
+    """
+    placeholders = ",".join("?" for _ in universe)
+    conn.execute(
+        f"DELETE FROM prices WHERE source = 'synthetic' AND ticker IN ({placeholders})",
+        tuple(universe),
+    )
     conn.commit()
 
 
@@ -102,8 +126,15 @@ def _fetch_real_prices(
     start: date,
     end: date,
 ) -> dict[str, int]:
-    """Fetch historical prices for every demo ticker or fail loudly."""
-    reports = ensure_many(conn, [*DEMO_SYMBOLS, settings.benchmark], start, end, settings)
+    """Fetch historical prices for every demo ticker and the benchmark.
+
+    The demo is pinned to the Yahoo provider, and every stored row in the window
+    must carry that source. A row that arrives synthetic is removed before the
+    error is raised, so a misbehaving provider cannot leave synthetic data
+    behind. Other real sources (FRED, CSV) are refused but left untouched.
+    """
+    universe = _universe(settings)
+    reports = ensure_many(conn, universe, start, end, settings)
     failed = [f"{report.ticker}: {report.error}" for report in reports if report.error]
     if failed:
         raise DemoDataError(
@@ -112,7 +143,7 @@ def _fetch_real_prices(
         )
 
     counts: dict[str, int] = {}
-    for ticker in [*DEMO_SYMBOLS, settings.benchmark.upper()]:
+    for ticker in universe:
         rows = conn.execute(
             "SELECT source, COUNT(*) AS n FROM prices WHERE ticker = ? AND date >= ? AND date <= ?"
             " GROUP BY source",
@@ -122,7 +153,16 @@ def _fetch_real_prices(
             raise DemoDataError(f"no historical prices for {ticker}; no synthetic fallback is used")
         sources = {row["source"] for row in rows}
         if "synthetic" in sources:
+            conn.execute(
+                "DELETE FROM prices WHERE ticker = ? AND source = 'synthetic'", (ticker,)
+            )
+            conn.commit()
             raise DemoDataError(f"refusing synthetic prices for {ticker}")
+        if sources != {"yahoo"}:
+            raise DemoDataError(
+                f"{ticker} has prices from {', '.join(sorted(str(source) for source in sources))};"
+                " the demo requires Yahoo Finance data"
+            )
         counts[ticker] = sum(int(row["n"]) for row in rows)
     return counts
 
@@ -130,7 +170,7 @@ def _fetch_real_prices(
 def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) -> dict:
     """Seed fictional recommendations against real historical prices."""
     _refuse_to_mix(conn, settings.benchmark)
-    _clear_previous_demo(conn)
+    _drop_invalid_prices(conn, _universe(settings))
 
     rng = random.Random(2024)
     today = date.today()
@@ -159,6 +199,10 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
     price_start = start - timedelta(days=420)
     price_settings = replace(settings, price_source="yahoo")
     price_counts = _fetch_real_prices(conn, price_settings, price_start, today)
+
+    # Only replace the previous demo once its real prices are in hand, so a
+    # failed fetch leaves the existing demo intact.
+    _clear_previous_demo(conn)
 
     now = datetime.now(tz=UTC).isoformat(timespec="seconds")
     for ticker, company, action, rec_date, analyst, confidence in rows:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 
 import pytest
@@ -391,3 +391,83 @@ def test_demo_refuses_prices_that_arrive_synthetic(conn, settings, monkeypatch):
     monkeypatch.setattr("foollab.demo.ensure_many", fake)
     with pytest.raises(DemoDataError, match="synthetic"):
         load_demo(conn, settings, count=5)
+    # the offending row must be removed, not left behind
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
+
+
+def test_demo_removes_a_stale_synthetic_benchmark(conn, settings, demo_prices):
+    conn.execute(
+        "INSERT INTO prices(ticker, date, close, adj_close, source) VALUES('SPY','2024-01-02',1,1,'synthetic')"
+    )
+    conn.commit()
+    stats = load_demo(conn, settings, count=5)
+    assert stats["recommendations"] == 5
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] == 0
+    spy_sources = {row[0] for row in conn.execute("SELECT DISTINCT source FROM prices WHERE ticker='SPY'")}
+    assert spy_sources == {"yahoo"}
+
+
+def test_demo_refuses_a_cached_non_yahoo_benchmark(conn, settings, demo_prices, monkeypatch):
+    from foollab.demo import DEMO_SYMBOLS, DemoDataError
+    from foollab.market.store import FetchReport, upsert_bars
+
+    # The stock history is genuine Yahoo data; only the benchmark is FRED, which
+    # the demo must refuse rather than train on the wrong source.
+    for ticker in DEMO_SYMBOLS:
+        upsert_bars(conn, demo_prices.fetch_daily(ticker, date(2019, 1, 1), date(2026, 12, 31)))
+    conn.commit()
+    rows = []
+    day = date(2020, 1, 1)
+    while day <= date(2026, 12, 31):
+        if day.weekday() < 5:
+            rows.append(("SPY", day.isoformat(), 300.0, 300.0, 300.0, 300.0, 300.0, None, "fred"))
+        day += timedelta(days=1)
+    conn.executemany(
+        "INSERT OR REPLACE INTO prices(ticker, date, open, high, low, close, adj_close, volume, source)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+    conn.commit()
+
+    monkeypatch.setattr(
+        "foollab.demo.ensure_many",
+        lambda *args, **kwargs: [FetchReport(ticker, "cache", 0) for ticker in args[1]],
+    )
+    with pytest.raises(DemoDataError, match="Yahoo"):
+        load_demo(conn, settings, count=5)
+    # the user's FRED rows are refused, not deleted
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source='fred'").fetchone()[0] > 0
+
+
+def test_a_failed_fetch_preserves_the_previous_demo(conn, settings, demo_prices, monkeypatch):
+    from foollab.demo import DemoDataError
+    from foollab.market.store import FetchReport
+
+    load_demo(conn, settings, count=5)
+    before = conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0]
+    assert before == 5
+
+    monkeypatch.setattr(
+        "foollab.demo.ensure_many",
+        lambda *args, **kwargs: [FetchReport("AAPL", None, 0, error="provider down")],
+    )
+    with pytest.raises(DemoDataError):
+        load_demo(conn, settings, count=5)
+    assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == before
+
+
+def test_demo_recognizes_the_older_evidence_marker(conn, settings, demo_prices):
+    from foollab.demo import DEMO_EVIDENCE_LEGACY
+
+    conn.execute(
+        "INSERT INTO recommendations(ticker, action, rec_date, evidence, status, created_at)"
+        " VALUES('AAPL','buy','2024-01-02',?, 'open', 'now')",
+        (DEMO_EVIDENCE_LEGACY,),
+    )
+    conn.commit()
+    stats = load_demo(conn, settings, count=5)
+    assert stats["recommendations"] == 5
+    legacy = conn.execute(
+        "SELECT COUNT(*) FROM recommendations WHERE evidence = ?", (DEMO_EVIDENCE_LEGACY,)
+    ).fetchone()[0]
+    assert legacy == 0
