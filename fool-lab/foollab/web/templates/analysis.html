@@ -11,10 +11,12 @@
   </label>
 </form>
 
-{% if flags.synthetic_tickers or flags.unpriceable %}
+{% if flags.synthetic_tickers or flags.unpriceable or flags.benchmark_source == 'fred' %}
 <div class="banner">
   <strong>Excluded data:</strong> {{ flags.synthetic_tickers }} synthetic ticker(s), {{ flags.unpriceable }}
   unpriceable recommendation(s). The statistics below cover only priced, non-synthetic history.
+  {% if flags.benchmark_source == 'fred' %}The benchmark is a FRED index level without dividends, so every alpha
+  below is biased upward.{% endif %}
 </div>
 {% endif %}
 

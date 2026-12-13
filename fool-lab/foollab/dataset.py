@@ -144,7 +144,9 @@ def build_dataset(
             conn.execute("UPDATE recommendations SET status = 'unpriceable' WHERE id = ?", (rec_id,))
             continue
 
-        news_total = conn.execute("SELECT COUNT(*) FROM news WHERE ticker = ?", (ticker,)).fetchone()[0]
+        news_total = conn.execute(
+            "SELECT COUNT(*) FROM news WHERE ticker = ? AND published_at < ?", (ticker, entry_date)
+        ).fetchone()[0]
         news_rows = [
             dict(item)
             for item in conn.execute(

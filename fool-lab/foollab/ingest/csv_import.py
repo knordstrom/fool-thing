@@ -26,7 +26,9 @@ def _normalize_date(value: str) -> str:
     value = (value or "").strip()
     if not value:
         raise ValueError("empty date")
-    for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y"):
+    # Only unambiguous forms: 04/05/2024 could be April or May, and guessing
+    # silently moves a recommendation by months.
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d"):
         try:
             return datetime.strptime(value[:10], fmt).date().isoformat()
         except ValueError:

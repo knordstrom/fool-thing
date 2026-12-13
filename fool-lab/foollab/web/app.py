@@ -334,8 +334,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/import/upload")
     async def import_upload(request: Request, file: UploadFile) -> RedirectResponse:
         _require_same_origin(request)
-        raw = await file.read()
-        if len(raw) > 50 * 1024 * 1024:
+        limit = 50 * 1024 * 1024
+        # Read at most one byte past the limit; nothing larger reaches memory.
+        raw = await file.read(limit + 1)
+        if len(raw) > limit:
             return RedirectResponse(url="/import?msg=Upload+refused%3A+larger+than+50+MB", status_code=303)
         name = (file.filename or "upload").lower()
         try:

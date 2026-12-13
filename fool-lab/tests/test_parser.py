@@ -121,3 +121,12 @@ def test_we_are_buying_phrasing_is_a_call():
     assert parsed is not None
     assert parsed.ticker == "AMZN"
     assert parsed.action == "buy"
+
+
+def test_question_and_negated_sells_are_rejected():
+    body = "Costco (NASDAQ: COST) remains a wonderful business."
+    assert parse_email("Should You Sell Costco (COST) Stock?", "fool@fool.com", body) is None
+    assert parse_email("Time to Sell Shopify (SHOP) Stock?", "fool@fool.com", "Shopify (NYSE: SHOP) is expensive.") is None
+    assert parse_email(
+        "Sell alert: Shopify", "fool@fool.com", "We're not selling our Shopify (NYSE: SHOP) shares."
+    ) is None

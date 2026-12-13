@@ -34,3 +34,49 @@ def test_nearest_band_never_invents_a_value_outside_the_observed_range():
     assert _nearest_band(0.0, bands)["mean_alpha"] == 0.05
     assert _nearest_band(0.99, bands)["mean_alpha"] == 0.20
     assert _nearest_band(0.52, bands)["mean_alpha"] == 0.05
+
+
+def test_a_bucket_of_one_ticker_can_never_promote_a_verdict(settings):
+    from foollab.analysis import _verdict
+
+    rows = []
+    for index in range(50):
+        rows.append(
+            {
+                "ticker": "AAA" if index < 25 else f"T{index}",
+                "beat": 1 if index < 25 else (1 if index % 2 else 0),
+                "alpha": 0.05,
+                "fwd_return": 0.05,
+                "max_drawdown": -0.1,
+            }
+        )
+    groups = {
+        "action": {
+            "name": "action",
+            "spread": 0.48,
+            "p_value": 0.01,
+            "p_adjusted": 0.01,
+            "buckets": [
+                {
+                    "label": "buy",
+                    "key": "buy",
+                    "n": 25,
+                    "tickers": 1,
+                    "hit_rate": 1.0,
+                    "ci_low": 0.87,
+                    "ci_high": 1.0,
+                },
+                {
+                    "label": "sell",
+                    "key": "sell",
+                    "n": 25,
+                    "tickers": 25,
+                    "hit_rate": 0.52,
+                    "ci_low": 0.33,
+                    "ci_high": 0.71,
+                },
+            ],
+        }
+    }
+    verdict = _verdict(rows, groups, {"tickers": 26}, settings)
+    assert verdict["level"] != "moderate"

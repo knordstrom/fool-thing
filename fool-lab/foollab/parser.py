@@ -74,22 +74,37 @@ _WEAK_ACTIONS: list[tuple[str, list[str]]] = [
     ("buy", [r"\bbuy(?:ing)?\b"]),
 ]
 
-# Headlines that mention buying without making a call.
-_NON_RECOMMENDATION_CONTEXT = [
-    r"\bshould you (?:buy|sell)\b",
-    r"\bis [\w.$ -]{1,40} a (?:buy|sell)\b",
-    r"\b\d+ (?:stocks?|shares) to (?:buy|own|watch)\b",
-    r"\bstocks? to (?:buy|own|watch)\b",
-    r"\bbest stocks\b",
-    r"\btop stocks\b",
-    r"\bcould make you rich\b",
-    r"\bwhat to watch\b",
-    r"\bwhat to buy\b",
-    r"\bweekly news\b",
-    r"\bdon'?t buy\b",
-    r"\bnot a buy\b",
-    r"\bavoid\b",
-]
+# A subject that asks rather than states. Recommendation emails do not end in
+# a question mark; newsletter teasers do.
+_QUESTION_SUBJECT = re.compile(r"\?\s*$")
+_SUBJECT_NON_RECOMMENDATION = re.compile(
+    "|".join(
+        [
+            r"\bshould you (?:buy|sell)\b",
+            r"\bis [\w.$ -]{1,40} a (?:buy|sell)\b",
+            r"\b\d+ (?:stocks?|shares) to (?:buy|own|watch)\b",
+            r"\bstocks? to (?:buy|own|watch)\b",
+            r"\bbest stocks\b",
+            r"\btop stocks\b",
+            r"\bcould make you rich\b",
+            r"\bwhat to watch\b",
+            r"\bwhat to buy\b",
+            r"\bweekly news\b",
+            r"\btime to sell\b",
+        ]
+    )
+)
+# Negated calls inside the body.
+_BODY_NEGATION = re.compile(
+    "|".join(
+        [
+            r"\bnot (?:selling|buying)\b",
+            r"\bno plans? to (?:sell|buy)\b",
+            r"\bdon'?t (?:sell|buy)\b",
+            r"\bwon'?t be (?:selling|buying)\b",
+        ]
+    )
+)
 
 _TICKER_RES = [
     re.compile(r"\(\s*(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*([A-Z]{1,5})\s*\)"),
@@ -217,12 +232,15 @@ def detect_analyst(text: str) -> tuple[str | None, Evidence | None]:
     return None, None
 
 
-def _has_non_recommendation_context(text: str) -> str | None:
-    lowered = text.lower()
-    for pattern in _NON_RECOMMENDATION_CONTEXT:
-        match = re.search(pattern, lowered)
-        if match:
-            return match.group(0)
+def _rejection_reason(subject: str, body: str) -> str | None:
+    """Why this message is not a call, if it is not one."""
+    if _QUESTION_SUBJECT.search(subject or ""):
+        return "subject is a question"
+    if _SUBJECT_NON_RECOMMENDATION.search((subject or "").lower()):
+        return "subject is a headline, not a call"
+    match = _BODY_NEGATION.search((body or "").lower())
+    if match:
+        return f"negated call: '{match.group(0)}'"
     return None
 
 
@@ -238,11 +256,11 @@ def parse_email(subject: str, sender: str, body: str) -> ParsedRecommendation | 
     if not action or not tickers:
         return None
 
-    # A bare "buy" next to a ticker is a headline, not a call.
-    context = _has_non_recommendation_context(cleaned)
-    if context and not strong_action:
+    # Question subjects, headlines, and negations are never calls, no matter
+    # how strong the action phrase inside them looks.
+    if _rejection_reason(subject, body):
         return None
-    if not strong_action and (not strong_ticker or context):
+    if not strong_action and not strong_ticker:
         return None
 
     ticker = tickers[0]

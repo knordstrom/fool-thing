@@ -123,3 +123,30 @@ def test_walk_forward_purges_labels_that_overlap_the_test_period():
     purged = [dict(row, exit_date="2021-01-01") for row in rows]
     result = _walk_forward(purged, X, y, min_train=10)
     assert int(result["mask"].sum()) > 0
+
+
+def test_training_refuses_when_no_purged_fold_can_be_scored(conn, settings):
+    seed(conn)
+    build_dataset(conn, settings, allow_network=False)
+    # Pretend every label runs far into the future: no training row can be
+    # purged before a test period, so out-of-sample evidence cannot exist.
+    conn.execute("UPDATE labels SET exit_date = '2030-01-01'")
+    conn.commit()
+    result = train(conn, settings, 252)
+    assert not result.ok
+    assert "purged" in result.reason
+
+
+def test_news_published_after_entry_does_not_mark_history_available(conn, settings):
+    seed(conn)
+    build_dataset(conn, settings, allow_network=False)
+    conn.execute(
+        "INSERT INTO news(ticker, published_at, title, url, source, sentiment, fetched_at)"
+        " VALUES('AAPL', '2026-06-01', 'A later headline', 'https://example.com/x', 'test', 0.5, 'now')"
+    )
+    conn.commit()
+    build_dataset(conn, settings, allow_network=False)
+    panel = load_panel(conn, 252)
+    row = next(item for item in panel if item["ticker"] == "AAPL")
+    # No news existed before that entry, so the feature must be unavailable, not zero.
+    assert row["features"]["news_count_30d"] is None

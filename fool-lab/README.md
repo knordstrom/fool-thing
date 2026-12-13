@@ -103,11 +103,16 @@ Order matters: `prices` before `build`, `build` before `train`, `train` before `
   is only eligible when its label window closed before the first recommendation of the test block.
   Without that purge the model would be trained on returns it is then scored on.
 - **Intervals resample tickers, not rows.** Recommendations for the same stock share a fate and
-  overlapping windows are not independent; the base rate and every bucket use a ticker cluster
-  bootstrap, and the page says which method produced the interval.
+  overlapping windows are not independent; the base rate and any bucket with at least four tickers use
+  a ticker cluster bootstrap. A bucket built from one or two stocks shows a Wilson interval and is
+  never allowed to drive the verdict, and the permutation test shuffles whole ticker blocks.
 - **Multiple comparisons are corrected.** Ten pre-registered slice families are tested with a
   permutation test, and the p-values are adjusted with Benjamini-Hochberg at q = 0.10. Calendar years
-  are descriptive only and never promoted.
+  are descriptive only and never promoted. The correction is within one horizon: looking at all five
+  horizons is five exploratory looks, not one confirmed finding.
+- **A horizon with no purged fold is unavailable.** If every training label overlaps the test period,
+  training refuses rather than serving a model with no out-of-sample support, and the ranking page says
+  so instead of showing scores.
 - **Thresholds are consistent.** Buckets below 10 outcomes are hidden everywhere; a slice needs 20
   outcomes and an adjusted p-value at or below 0.10 before the verdict will call it.
 - **Synthetic data is refused by default.** `PRICE_SOURCE=auto` never falls back to generated prices.
@@ -160,8 +165,9 @@ These are deliberate, documented limits rather than mysteries:
   recommendations carry "news unavailable" (not zero), and news features mostly inform recent rows.
 - **FRED is a biased benchmark.** Its index level excludes dividends, which understates the
   benchmark and overstates alpha. The UI flags it when it is in use.
-- **CSRF protection is an Origin/Host check**, not a token, and uploads are capped at 50 MB by type
-  sniffing alone. The app binds to 127.0.0.1 and is meant for one user.
+- **CSRF protection is an Origin/Host check**, not a token, and uploads are capped at 50 MB before
+  parsing but the type is decided by filename suffix. The app binds to 127.0.0.1 and is meant for one
+  user.
 - **Your mailbox is not a random sample.** Deleted mail, changed subscriptions, and a partial history
   all bias what can be concluded.
 - **Not investment advice.** It is a way to check whether a claimed edge exists in your own history

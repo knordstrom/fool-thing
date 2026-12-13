@@ -44,18 +44,18 @@
   <div class="big">
     <div><span>{{ summary.emails }}</span><label>emails</label></div>
     <div><span>{{ summary.recommendations }}</span><label>recommendations</label></div>
-    <div><span>{{ summary.low_confidence }}</span><label>low-confidence parses</label></div>
-    <div><span>{{ summary.unparsed }}</span><label>unparsed</label></div>
+    <div><span>{{ summary.low_confidence }}</span><label>low-confidence parses (kept, review them)</label></div>
+    <div><span>{{ summary.unparsed }}</span><label>emails with no call</label></div>
   </div>
 </section>
 
 {% if unparsed %}
 <section class="card">
-  <h2>Emails with no recommendation</h2>
+  <h2>Emails with no call</h2>
   <p class="hint">
-    Each of these matched your search but produced no recommendation. Newsletters belong here; a real
-    recommendation does not. If one does, the
-    hiding here, the parser needs another pattern — add one in <code>foollab/parser.py</code> and reparse.
+    Each of these matched your search but produced no recommendation. Newsletters belong here. If a real
+    recommendation is hiding in one, the parser needs another pattern — add it in
+    <code>foollab/parser.py</code> and run <em>Reparse emails</em>.
   </p>
   <table class="tight">
     <thead><tr><th>Received</th><th>From</th><th>Subject</th></tr></thead>

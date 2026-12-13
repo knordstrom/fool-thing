@@ -97,6 +97,10 @@ def ensure_history(
         except Exception as exc:  # defensive: a provider bug must not abort the run
             errors.append(f"{provider.name}: {exc}")
             continue
+        if provider.name != "synthetic":
+            # Synthetic rows must not survive beside real ones: a mixed series
+            # would be refused by the dataset and never refetched.
+            conn.execute("DELETE FROM prices WHERE ticker = ? AND source = 'synthetic'", (ticker,))
         inserted = upsert_bars(conn, bars)
         conn.commit()
         return FetchReport(ticker, provider.name, inserted)

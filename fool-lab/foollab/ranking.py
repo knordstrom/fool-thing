@@ -69,6 +69,23 @@ def rank(
     if labelled:
         base_rate = sum(1 for row in labelled if row.get("beat") == 1) / len(labelled)
 
+    metrics = (model or {}).get("metrics") or {}
+    calibration_gap = metrics.get("calibration_gap")
+    # A suggested size is only meaningful when the score is roughly calibrated
+    # and there was a real out-of-sample test. Otherwise the app shows no size.
+    size_note = None
+    if model is None:
+        size_note = "no model for this horizon"
+    elif not metrics.get("n_test"):
+        size_note = "the model had no scored out-of-sample folds"
+    elif calibration_gap is None or abs(calibration_gap) > 0.15:
+        size_note = (
+            f"score is not calibrated enough to size a position "
+            f"(mean prediction differs from the test base rate by {calibration_gap:+.0%})"
+            if calibration_gap is not None
+            else "calibration is unavailable"
+        )
+
     items = []
     for row in open_rows:
         probability = None
@@ -90,7 +107,7 @@ def rank(
                 )
         expected = band["mean_alpha"] if band else None
         baseline = base_rate if base_rate is not None else 0.5
-        edge = None if probability is None else max(0.0, probability - baseline)
+        edge = None if probability is None or size_note else max(0.0, probability - baseline)
         score = None
         if probability is not None:
             score = probability * (1.0 + max(-0.5, min(0.5, expected or 0.0)))
@@ -109,6 +126,7 @@ def rank(
                 "expected_alpha_band": band,
                 "score": score,
                 "suggested_pct": round(min(0.10, edge * 0.20) * 100, 1) if edge is not None else None,
+                "size_note": size_note,
                 "reasons": reasons,
                 "features": row["features"],
             }
@@ -125,6 +143,7 @@ def rank(
             "base_rate": model["base_rate"] if model else None,
         },
         "base_rate": base_rate,
+        "size_note": size_note,
         "bands": bands,
         "items": items[:limit],
         "total_open": len(items),

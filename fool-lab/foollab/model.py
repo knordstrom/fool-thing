@@ -79,6 +79,16 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
     y = np.array([1 if row["beat"] == 1 else 0 for row in rows_sorted])
 
     predictions = _walk_forward(rows_sorted, X, y, min_train=min(40, max(20, len(rows_sorted) // 3)))
+    if int(predictions["mask"].sum()) == 0 or predictions["folds"] == 0:
+        return TrainResult(
+            ok=False,
+            horizon=horizon,
+            n=len(rows),
+            reason=(
+                "no purged walk-forward fold could be scored: every training row's label window "
+                "overlaps the test period, so there is no out-of-sample evidence for this horizon"
+            ),
+        )
     metrics = _metrics(y[predictions["mask"]], predictions["probs"][predictions["mask"]])
     metrics["folds"] = predictions["folds"]
     metrics["fold_details"] = predictions["fold_details"]
@@ -143,6 +153,7 @@ def _walk_forward(rows: list[dict], X: np.ndarray, y: np.ndarray, *, min_train: 
     probs = np.full(n, np.nan)
     mask = np.zeros(n, dtype=bool)
     fold_details: list[dict] = []
+    successful_folds = 0
     train_end = max(min_train, 1)
     block = max(10, n // 6)
     while train_end < n - 5:
@@ -161,6 +172,7 @@ def _walk_forward(rows: list[dict], X: np.ndarray, y: np.ndarray, *, min_train: 
                     pipeline = _fit_pipeline(X_train, y_train)
                     probs[train_end:test_end] = pipeline.predict_proba(X[train_end:test_end])[:, 1]
                     mask[train_end:test_end] = True
+                    successful_folds += 1
                     fold_details.append(
                         {
                             "n_train": int(len(eligible)),
@@ -172,7 +184,7 @@ def _walk_forward(rows: list[dict], X: np.ndarray, y: np.ndarray, *, min_train: 
                 except Exception as exc:  # a degenerate fold must not abort training
                     fold_details.append({"error": str(exc)[:120], "test_start": test_start})
         train_end = test_end
-    return {"probs": probs, "mask": mask, "folds": len(fold_details), "fold_details": fold_details}
+    return {"probs": probs, "mask": mask, "folds": successful_folds, "fold_details": fold_details}
 
 
 def _metrics(y_true: np.ndarray, probs: np.ndarray) -> dict:
@@ -197,9 +209,9 @@ def _metrics(y_true: np.ndarray, probs: np.ndarray) -> dict:
     accuracy = float((predicted == y_true).mean())
     brier = float(brier_score_loss(y_true, probs))
     base = float(y_true.mean())
-    top_n = int(math.ceil(len(probs) * 0.1))
-    top_note = "top decile" if top_n >= 5 else f"top {top_n}"
-    order = np.argsort(-probs)[: max(top_n, 5)]
+    top_n = max(5, int(math.ceil(len(probs) * 0.1)))
+    top_note = "top decile" if top_n == int(math.ceil(len(probs) * 0.1)) and top_n * 10 <= len(probs) else f"top {top_n} of {len(probs)}"
+    order = np.argsort(-probs)[:top_n]
     top_rate = float(y_true[order].mean())
     return {
         "auc": auc,
@@ -235,6 +247,8 @@ def _alpha_bands(rows: list[dict], predictions: dict) -> list[dict]:
             continue
         probabilities = [item[0] for item in chunk]
         alphas = [item[1] for item in chunk]
+        rng = np.random.default_rng(7)
+        draws = rng.choice(alphas, size=(300, len(alphas)), replace=True).mean(axis=1)
         table.append(
             {
                 "low": min(probabilities),
@@ -242,6 +256,8 @@ def _alpha_bands(rows: list[dict], predictions: dict) -> list[dict]:
                 "centre": sum(probabilities) / len(probabilities),
                 "n": len(chunk),
                 "mean_alpha": sum(alphas) / len(alphas),
+                "alpha_ci_low": float(np.percentile(draws, 2.5)),
+                "alpha_ci_high": float(np.percentile(draws, 97.5)),
             }
         )
     return table
@@ -256,7 +272,8 @@ def load_model(conn: sqlite3.Connection, horizon: int) -> dict | None:
     """Most recent artifact for this horizon (runs store one artifact per horizon)."""
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id DESC").fetchall():
         artifact = json.loads(row["artifact"])
-        if artifact.get("horizon") == horizon:
+        # Older artifacts lack the calibration and band fields this UI relies on.
+        if artifact.get("horizon") == horizon and artifact.get("version") == MODEL_VERSION:
             return artifact
     return None
 

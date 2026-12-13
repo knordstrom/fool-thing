@@ -50,7 +50,7 @@
     <h2>Priority now</h2>
     {% if ranking.items %}
       <table class="tight">
-        <thead><tr><th>Ticker</th><th>Call</th><th>P(beat)</th><th>Why</th></tr></thead>
+        <thead><tr><th>Ticker</th><th>Call</th><th>Score</th><th>Why</th></tr></thead>
         <tbody>
         {% for item in ranking["items"] %}
           <tr>
@@ -66,7 +66,10 @@
         {% endfor %}
         </tbody>
       </table>
-      <p class="hint"><a href="/ranking">Full priority list →</a></p>
+      <p class="hint">
+        Scores are directional model estimates, not calibrated probabilities.
+        <a href="/ranking">Full priority list →</a>
+      </p>
     {% else %}
       <p class="empty">No open buy recommendations yet. Import some history on <a href="/import">Import</a>.</p>
     {% endif %}
@@ -100,7 +103,7 @@
 
 {% if unparsed %}
 <section class="card">
-  <h2>Emails with no recommendation</h2>
+  <h2>Emails with no call</h2>
   <p class="hint">Newsletters are expected here. A real recommendation in this list means the parser needs another pattern.</p>
   <table class="tight">
     <thead><tr><th>Date</th><th>Subject</th></tr></thead>
