@@ -27,9 +27,11 @@
   <tbody>
   {% for row in rows %}
     <tr>
-      <td>{{ row.rec_date }}</td>
-      <td><a href="/recommendations/{{ row.id }}"><strong>{{ row.ticker }}</strong></a></td>
-      <td>{{ row.company or '—' }}</td>
+      <td><a href="/recommendations/{{ row.id }}">{{ row.rec_date }}</a></td>
+      <td><a href="/tickers/{{ row.ticker }}"><strong>{{ row.ticker }}</strong></a></td>
+      <td>{{ row.company or '—' }}
+        {% if row.email_subject %}<div class="muted small">📧 {{ row.email_subject }}</div>{% endif %}
+      </td>
       <td><span class="pill {{ row.action }}">{{ row.action }}</span></td>
       <td>{{ row.service or '—' }}</td>
       <td class="num">{{ row.confidence | pct(0) }}</td>

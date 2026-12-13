@@ -84,6 +84,11 @@ FOOL_LAB_IMAP_SEARCH=FROM "fool.com"
 Sync opens the folder read-only and never sets the `\Seen` flag. Start wide
 (`FROM "fool.com" SINCE 01-Jan-2019`) to backfill, then narrow once you know what matches.
 
+Each ticker on the Calls page links to `/tickers/<SYMBOL>`, which collects the calls and the
+emails behind them. Ticker mentions are matched case-sensitively: a lowercase "shop" in prose is not
+the SHOP ticker, and one- or two-letter symbols (`A`, `IT`) only count when marked as a ticker
+(`$A`, `NYSE: A`, "ticker A"), so unrelated mail is not pulled in.
+
 ### mbox or CSV (manual)
 
 Export the TMF folder from your mail client to `.mbox` and use **Import**, or:

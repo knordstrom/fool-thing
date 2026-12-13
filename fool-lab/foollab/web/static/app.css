@@ -243,3 +243,8 @@ footer { max-width: 1180px; margin: 0 auto; padding: 0 22px 36px; color: var(--m
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+.email-item { border-bottom: 1px dashed var(--line); padding: 8px 0; }
+.email-item:last-child { border-bottom: none; }
+.email-item summary { cursor: pointer; }
+.email-item summary .small { margin-left: 8px; }

@@ -15,6 +15,7 @@ through CSS variables. Every chart is paired with its numbers in a table.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,6 +45,14 @@ from . import charts
 
 WEB_DIR = Path(__file__).resolve().parent
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+SYMBOL_RE = re.compile(r"^[A-Z](?:[A-Z0-9.\-]{0,8}[A-Z0-9])?$")
+_CONTEXT_PATTERNS = (
+    r"\${symbol}\b",
+    r"\b(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*{symbol}\b",
+    r"\b(?i:ticker)(?:\s+symbol)?\s*[:=]?\s*{symbol}\b",
+    # No parenthetical form: "(A)" is far more often a list label ("Option (A)")
+    # than a ticker, and the page must not surface unrelated mail.
+)
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 TEMPLATES.env.globals.update(app_name=APP_NAME, version=__version__)
 
@@ -251,6 +260,46 @@ def _preflight(conn: sqlite3.Connection, settings: Settings) -> list[dict]:
             "tone": "warn" if not model_row else "ok",
         },
     ]
+
+
+def _mention_pattern(symbol: str) -> re.Pattern[str]:
+    """Case-sensitive ticker matching; short symbols need ticker context.
+
+    "A" and "IT" are ordinary words too, so a one- or two-letter ticker only
+    counts when the text marks it as a ticker ($A, (A), NYSE: A, "ticker A").
+    Longer symbols match as a case-sensitive standalone token.
+    """
+    escaped = re.escape(symbol)
+    if len(symbol) <= 2:
+        return re.compile("|".join(pattern.replace("{symbol}", escaped) for pattern in _CONTEXT_PATTERNS))
+    return re.compile(rf"\b{escaped}\b")
+
+
+def _ticker_mentions(conn: sqlite3.Connection, symbol: str) -> list[dict]:
+    """Emails that mention the symbol as a token, not as a substring.
+
+    The LIKE prefilter only narrows candidates: short symbols occur inside
+    ordinary words, and case-insensitive matching would turn "A" into the
+    article. Linked emails are excluded in SQL before the cap, so a linked
+    email can never be reclassified as a mention.
+    """
+    pattern = f"%{symbol}%"
+    candidates = conn.execute(
+        "SELECT * FROM emails e WHERE (e.subject LIKE ? OR e.body LIKE ?)"
+        " AND e.id NOT IN (SELECT r.email_id FROM recommendations r"
+        "                   WHERE r.ticker = ? AND r.email_id IS NOT NULL)"
+        " ORDER BY e.received_at DESC LIMIT 500",
+        (pattern, pattern, symbol),
+    ).fetchall()
+    boundary = _mention_pattern(symbol)
+    matches = []
+    for row in candidates:
+        haystack = f"{row['subject'] or ''}\n{row['body'] or ''}"
+        if boundary.search(haystack):
+            matches.append(dict(row))
+        if len(matches) >= 50:
+            break
+    return matches
 
 
 # ---------------------------------------------------------------- app
@@ -461,10 +510,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/recommendations", response_class=HTMLResponse)
     def recommendations(request: Request, service: str = "", action: str = "", q: str = "") -> HTMLResponse:
         sql = (
-            "SELECT r.*, f.entry_date, f.feature_json, l.alpha, l.beat"
+            "SELECT r.*, f.entry_date, f.feature_json, l.alpha, l.beat,"
+            " e.subject AS email_subject, e.received_at AS email_received"
             " FROM recommendations r"
             " LEFT JOIN features f ON f.rec_id = r.id"
             " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = ?"
+            " LEFT JOIN emails e ON e.id = r.email_id"
             " WHERE 1=1"
         )
         args: list = [settings.default_horizon]
@@ -492,6 +543,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             services=sorted(services),
             actions=sorted(actions),
             filters={"service": service, "action": action, "q": q},
+        )
+
+    @app.get("/tickers/{ticker}", response_class=HTMLResponse)
+    def ticker_page(request: Request, ticker: str) -> HTMLResponse:
+        symbol = ticker.upper()
+        if not SYMBOL_RE.match(symbol):
+            return render(request, "missing.html", what=f"history for {ticker}")
+
+        with session(settings.db_path) as conn:
+            # Left joins throughout: a call without features or a label must
+            # still appear, exactly as it does on the calls page.
+            calls = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT r.*, r.id AS rec_id, f.entry_date, l.alpha, l.beat,"
+                    " e.subject AS email_subject, e.received_at AS email_received"
+                    " FROM recommendations r"
+                    " LEFT JOIN features f ON f.rec_id = r.id"
+                    " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = ?"
+                    " LEFT JOIN emails e ON e.id = r.email_id"
+                    " WHERE r.ticker = ? ORDER BY r.rec_date DESC",
+                    (settings.default_horizon, symbol),
+                ).fetchall()
+            ]
+            linked = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT DISTINCT e.* FROM emails e JOIN recommendations r ON r.email_id = e.id"
+                    " WHERE r.ticker = ? ORDER BY e.received_at DESC LIMIT 100",
+                    (symbol,),
+                ).fetchall()
+            ]
+            mentions = _ticker_mentions(conn, symbol)
+            decisions = {row["rec_id"]: dict(row) for row in conn.execute("SELECT * FROM decisions").fetchall()}
+            if not calls and not linked and not mentions:
+                return render(request, "missing.html", what=f"history for {symbol}")
+
+        company = next((row.get("company") for row in calls if row.get("company")), None)
+        labelled = [row for row in calls if row.get("alpha") is not None]
+        return render(
+            request,
+            "ticker.html",
+            ticker=symbol,
+            company=company,
+            calls=calls,
+            decisions=decisions,
+            linked=linked,
+            mentions=mentions,
+            labelled=labelled,
+            horizon=settings.default_horizon,
         )
 
     @app.get("/recommendations/{rec_id}", response_class=HTMLResponse)
