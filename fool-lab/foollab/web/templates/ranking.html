@@ -10,8 +10,9 @@
 {% if flags.synthetic_tickers or flags.unpriceable or flags.benchmark_source == 'fred' %}
 <div class="banner">
   <strong>Some data is excluded.</strong>
-  {{ flags.synthetic_tickers }} synthetic ticker(s) and {{ flags.unpriceable }} unpriceable recommendation(s) are
-  not part of these estimates.{% if flags.benchmark_source == 'fred' %} The benchmark comes from FRED index levels
+  {% if flags.synthetic_used %}These numbers include {{ flags.synthetic_used }} synthetic ticker(s), so they are a
+  simulation rather than evidence.{% else %}{{ flags.synthetic_tickers }} synthetic ticker(s) are excluded.{% endif %}
+  {{ flags.unpriceable }} unpriceable recommendation(s) are also excluded.{% if flags.benchmark_source == 'fred' %} The benchmark comes from FRED index levels
   (no dividends), which overstates alpha.{% endif %} Treat the model output as a ranking of what is measurable, not
   of everything you own.
 </div>

@@ -39,7 +39,7 @@
 {% if flags.synthetic_tickers or flags.unpriceable or flags.benchmark_source == 'fred' %}
 <div class="warn">
   <strong>Data quality flags.</strong>
-  {% if flags.synthetic_tickers %}{{ flags.synthetic_tickers }} ticker(s) use synthetic prices and are excluded from any run that did not ask for them. {% endif %}
+  {% if flags.synthetic_used %}These numbers include {{ flags.synthetic_used }} synthetic ticker(s), so treat every result here as a simulation, not evidence.{% elif flags.synthetic_tickers %}{{ flags.synthetic_tickers }} ticker(s) use synthetic prices and are excluded from every run that did not ask for them.{% endif %}
   {% if flags.unpriceable %}{{ flags.unpriceable }} recommendation(s) have no usable prices and are excluded from the statistics. {% endif %}
   {% if flags.benchmark_source == 'fred' %}The benchmark comes from FRED index levels (no dividends), so alpha is biased upward. {% endif %}
 </div>

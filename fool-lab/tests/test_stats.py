@@ -80,3 +80,25 @@ def test_a_bucket_of_one_ticker_can_never_promote_a_verdict(settings):
     }
     verdict = _verdict(rows, groups, {"tickers": 26}, settings)
     assert verdict["level"] != "moderate"
+
+
+def test_permutation_survives_uneven_ticker_block_sizes():
+    from foollab.analysis import permutation_spread_test
+
+    rows = []
+    for index in range(40):
+        ticker = "AAA" if index < 36 else "BBB"
+        action = "buy" if index < 36 else "sell"
+        rows.append(
+            {
+                "ticker": ticker,
+                "action": action,
+                "beat": 1 if index < 32 else 0,
+                "alpha": 0.05,
+                "fwd_return": 0.05,
+                "max_drawdown": -0.1,
+            }
+        )
+    # A ticker with 36 rows and one with 4 must not break the block shuffle.
+    result = permutation_spread_test(rows, lambda row: row["action"])
+    assert result is None or 0.0 <= result <= 1.0

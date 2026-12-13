@@ -142,6 +142,12 @@ def _recent(conn: sqlite3.Connection, horizon: int, limit: int = 20) -> list[dic
 
 def _data_flags(conn: sqlite3.Connection, settings: Settings) -> dict:
     synthetic = conn.execute("SELECT COUNT(DISTINCT ticker) FROM prices WHERE source = 'synthetic'").fetchone()[0]
+    # Synthetic prices that actually reached labels are different from synthetic
+    # rows that were refused: the first makes the numbers a simulation.
+    synthetic_used = conn.execute(
+        "SELECT COUNT(DISTINCT p.ticker) FROM prices p JOIN labels l ON l.entry_date >= p.date"
+        " WHERE p.source = 'synthetic'"
+    ).fetchone()[0]
     unpriceable = conn.execute("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'").fetchone()[0]
     benchmark_source = conn.execute(
         "SELECT source FROM prices WHERE ticker = ? GROUP BY source ORDER BY COUNT(*) DESC LIMIT 1",
@@ -149,6 +155,7 @@ def _data_flags(conn: sqlite3.Connection, settings: Settings) -> dict:
     ).fetchone()
     return {
         "synthetic_tickers": int(synthetic or 0),
+        "synthetic_used": int(synthetic_used or 0),
         "unpriceable": int(unpriceable or 0),
         "benchmark_source": benchmark_source[0] if benchmark_source else None,
     }

@@ -13,8 +13,10 @@
 
 {% if flags.synthetic_tickers or flags.unpriceable or flags.benchmark_source == 'fred' %}
 <div class="banner">
-  <strong>Excluded data:</strong> {{ flags.synthetic_tickers }} synthetic ticker(s), {{ flags.unpriceable }}
-  unpriceable recommendation(s). The statistics below cover only priced, non-synthetic history.
+  <strong>Data note:</strong>
+  {% if flags.synthetic_used %}these statistics include {{ flags.synthetic_used }} synthetic ticker(s), so they are a
+  simulation rather than evidence.{% else %}{{ flags.synthetic_tickers }} synthetic ticker(s) are excluded.{% endif %}
+  {{ flags.unpriceable }} unpriceable recommendation(s) are excluded, and the statistics below cover only priced history.
   {% if flags.benchmark_source == 'fred' %}The benchmark is a FRED index level without dividends, so every alpha
   below is biased upward.{% endif %}
 </div>
