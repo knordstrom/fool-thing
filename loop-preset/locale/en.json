@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Loop engineering",
-    "description": "A gated plan, code, commit, review loop: a lead preset that delegates to planner, coder, committer, and reviewer agents, plus a preset for each role."
+    "description": "A gated plan, code, commit, review loop: a lead preset that delegates to planner, database, backend, frontend, committer, and reviewer agents, plus a preset for each role."
   }
 }

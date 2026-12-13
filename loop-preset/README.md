@@ -11,26 +11,29 @@ This bundle declares seven agent presets. It mounts no runtime code of its own.
 | Preset | What it is |
 |---|---|
 | **Loop engineering** | The Lead. Plans, delegates to the layer owners, verifies, commits nothing itself, and stops after every review verdict. |
-| **Loop planner** | Read-only investigator. Returns numbered atoms, each with files, tests, and one commit subject. |
+| **Loop planner** | Read-only investigator. Returns numbered atoms, each with files, tests, and one commit subject per layer slice. |
 | **Loop database developer** | Owns schema, migrations, queries and data integrity; never edits the UI. |
 | **Loop backend developer** | Owns routes, services, domain rules and integrations; never edits templates or the schema. |
 | **Loop frontend developer** | Owns templates, styles, client behaviour and accessibility; never queries the database. |
-| **Loop committer** | Applies the atomicity tests, runs the atom's tests, creates exactly one commit; never pushes. |
-| **Loop reviewer** | Judges the commit (and pull request) for intent, message match, greenness, revertability; never fixes it. |
+| **Loop committer** | Applies the atomicity tests, runs the slice's tests, creates one commit per layer slice; never pushes. |
+| **Loop reviewer** | Judges each layer commit and the merge request for intent, message match, greenness, series revert; never fixes them. |
 
 The six role presets exist so you can also open a session directly as one role — a planning session before you have a branch, or a review session on someone else's commit.
 
 ## Atomic commits and pull requests
 
-The loop now treats atomicity as a gate, not a preference. A **commit is one atom**: one intent, one
-reason to exist, one clean revert. The Lead, committer, and reviewer all apply the same four tests:
+The loop now treats atomicity as a gate, not a preference. A **commit is one layer slice of an atom**:
+one intent, green at its point in the ordered series. The atom is the series, reviewed in one merge
+request. The Lead, committer, and reviewer all apply the same four tests:
 
 | Test | Question | Fails when |
 |---|---|---|
 | Single intent | Can you describe it in one sentence with no "and"? | the diff serves two outcomes |
-| Independent revert | Does reverting this commit alone leave a working tree? | it depends on or undoes another commit |
-| Green at the commit | Do this atom's tests pass *at this commit*? | only the tip is green |
+| Green at its point | Does this slice's test suite pass *at this commit*, and the series stay green? | only the tip is green |
+| Series revert | Does the series revert in reverse order (or the merge request as a unit)? | a commit depends on or undoes an unrelated change |
 | Message matches diff | Does the diff contain only what the subject says? | a drive-by rename, reformat, or dependency bump slipped in |
+
+Reverting a middle slice alone need not build: the atom is the unit that returns to a working tree.
 
 Consequences:
 
@@ -40,9 +43,10 @@ Consequences:
 - **Mechanical work is its own atom.** Renames, moves, formatting, and regenerated files land before or
   after the behavior atom, never inside it.
 - **Tests ship with the behavior.** A separate "fix the tests" commit is rejected at plan time.
-- **Pull requests are atoms too.** One PR per atom, or a short stack of atoms sharing one outcome. The
-  title is the atom's intent rather than the round's, the body lists exactly the commits present, and the
-  PR stays a draft while checks are red. More than roughly six files or 300 changed lines is two PRs.
+- **Pull requests are atoms too.** One PR per atom; a cross-layer atom is a short stack of layer commits
+  for one outcome, never several atoms. The title is the atom's intent rather than the round's, the body
+  lists exactly the commits present, and the PR stays a draft while checks are red. More than roughly six
+  files or 300 changed lines is two PRs.
 - **Merge requests are the deliverable.** The Lead pushes the feature branch and opens the merge
   request as the normal end of an atom, then sends it to the reviewer. Merging waits for the reviewer's
   approval and your go-ahead, and the branch is deleted afterwards.
@@ -112,4 +116,4 @@ The merge request is the deliverable; the commit is only how it gets there.
 - The commit policy is conventional commits with explicit path staging, one intent per commit, and tests run before the commit rather than after it.
 - The quality gate is branch coverage above 85% plus edge-case tests; a suite that only covers the happy path does not pass review.
 - Team mode (shared task board) is a separate DSH setting. When it is on, the Lead can also track each layer's tasks durably with the `team_task_*` tools; the loop works without it.
-- Removing the bundle removes the five presets. Sessions already open keep the composition they started with.
+- Removing the bundle removes the seven presets. Sessions already open keep the composition they started with.
