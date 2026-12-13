@@ -147,7 +147,7 @@ foollab/
   ranking.py         priority list, alpha bands, capped size heuristic
   web/               FastAPI app, Jinja templates, one stylesheet
   demo.py            synthetic dataset for exploration
-tests/               33 tests, including no-lookahead and purge guarantees
+tests/               38 tests, including no-lookahead, purge, and ticker-cluster guarantees
 ```
 
 Storage is one SQLite file at `data/fool_lab.db`. Derived tables (`features`, `labels`, `runs`) can be
