@@ -210,15 +210,11 @@ and uploads `coverage.xml`. The badge numbers include branch coverage (`--cov-br
 executed lines. Edge cases are part of the contract: every behavior is expected to ship a failure or
 boundary test alongside its happy path, not only line coverage.
 
-**Coverage by branch.** On a successful push, a second job reads `coverage.xml` and commits
-`coverage-<branch>.json` under `docs/badges/` on the same branch; `main` also updates
-`docs/badges/coverage-main.json`, which is what the badge above reads. Any branch gets its own badge:
+**Coverage badge.** On a successful push to `main`, a job reads `coverage.xml` and opens (or updates) a
+pull request from `bot/coverage-main` that changes `docs/badges/coverage-main.json`. Because `main` is
+protected, the badge data follows the same branch → review → merge path as code; merging the bot pull
+request updates the badge, and GitHub deletes the bot branch. Coverage for any other branch is in that
+run's logs and `coverage.xml` artifact.
 
-```
-https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fknordstrom%2Ffool-thing%2Fmain%2Fdocs%2Fbadges%2Fcoverage-<branch>.json
-```
-
-Slashes in branch names become dashes (`feature/ui` → `coverage-feature-ui.json`). The JSON is the
-shields.io endpoint schema, so the badge needs no third-party coverage service or token. Pushes that
-touch only `docs/badges/**` are ignored by the workflow, so the bot's badge commit does not retrigger
-CI.
+The JSON is the shields.io endpoint schema, so the badge needs no third-party coverage service or
+token.
