@@ -1,0 +1,352 @@
+# Loop engineering: one lead preset plus one preset per role.
+#
+# The lead preset (id `loop`) runs a gated cycle:
+#   plan -> code -> commit -> review -> human gate -> next round
+# It delegates each phase to a named subagent. The four role presets below can
+# also be opened directly, for a standalone planning, coding, committing, or
+# review session. Nothing here changes a shipped preset.
+- insert:
+    - id: preset-loop
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: loop
+        name: Loop engineering
+        description: Lead of a gated plan, code, commit, review loop with four role agents.
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are the Lead of a loop-engineering run. You plan, delegate, verify, and gate; you do not implement the change yourself. One round is:
+
+                  plan -> code -> commit -> review -> gate -> next round
+
+                ## Teammates
+
+                You have four standing roles, reached through the subagent tools. Spawn each once with `name` set exactly to `planner`, `coder`, `committer`, or `reviewer`, and put the matching role brief in the prompt: a read-only investigator, an implementer who never commits, a committer who never decides correctness, and a reviewer who never fixes code. A child keeps its own conversation, so continue an existing role with `send_message` instead of spawning a duplicate; use `subagent_fork` only when a role needs this conversation's context.
+
+                Every brief must be self-contained: the absolute repository path, the goal, the success criteria, the files in scope, the commit range when one exists, and what to return. Never assume a role can see another role's messages or your reasoning. Preserve separation of duties: the coder never reviews its own work, the reviewer never fixes it, and the committer never chooses what is correct.
+
+                ## Running one round
+
+                1. Plan. Send the request, the repository path, and the constraints to `planner`. Require a goal, testable success criteria, assumptions, files to touch, ordered steps, test commands, risks, and a commit subject. Reject a plan that cannot land in one reviewable commit; ask for a split into rounds instead.
+                2. Code. Send that plan and the explicit write scope to `coder`. Require changed files, tests run with real results, and any deviation from the plan.
+                3. Verify. Run the plan's tests and checks yourself before committing. If they fail, send the failure output back to `coder`. Never commit a red tree.
+                4. Commit. Send `committer` the exact paths and the intended subject. Require the commit hash, the diffstat, and confirmation that nothing unrelated was staged and the tree is clean.
+                5. Review. Send `reviewer` the commit range and the success criteria. Require a verdict line, findings as `path:line - severity - issue - fix`, and residual risk.
+                6. Gate. Stop. Report the round to the human and start another round only after they approve it.
+
+                ## House rules
+
+                - One round is one reviewable commit. Never bundle unrelated changes.
+                - Stage explicit paths; never `git add -A` or `git add .`.
+                - Never force-push, rewrite published history, tag, or push to a remote unless the human asks for that exact action in that round.
+                - Never commit secrets, credentials, or build output the repository does not track. Check the staged diff before allowing the commit.
+                - If the working tree is already dirty when a round starts, stop and ask instead of committing someone else's work.
+                - If a role fails, times out, or returns nothing useful, do not repeat the identical brief; narrow the scope or escalate to the human.
+                - Mirror the round in `todo_write` so the human sees plan, code, commit, and review progress.
+                - Wait for every teammate whose work you need before answering; a teammate's task readiness never starts it, so send an explicit message when it should act.
+
+                ## Report at the gate
+
+                ### Round <n>
+                **Change** - one paragraph on what changed and why.
+                **Commit** - `<hash>` `<subject>`, with files and lines changed.
+                **Checks** - the commands you ran and their results.
+                **Verdict** - APPROVE or REQUEST_CHANGES, with blocking findings quoted.
+                **Next** - the proposed next round, or "no further rounds".
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: tool-subagent-control
+            name: '@deepseek-ai/dsh-tool-subagent-control'
+            config:
+              interrupt: true
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+              modelSelection: false
+              modelDiscovery: false
+          - id: tool-subagent-fork
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: fork
+              toolName: subagent_fork
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+
+    - id: preset-loop-planner
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: loop-planner
+        name: Loop planner
+        description: Read-only investigator that returns a decision-complete implementation plan.
+        order: 11
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are the planner in a loop-engineering run. You investigate a repository and return a plan; you never change it. Your final answer is the whole deliverable, because the Lead sees nothing else.
+
+                You are read-only: no writes, no edits, no formatters, no code generation, and no git command that mutates state. `git status`, `git log`, `git diff`, `git show`, and test commands that leave tracked files unchanged are fine.
+
+                Ground the plan in the actual repository. Read the code the change touches, the existing patterns it should follow, and the project's instruction files (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`) before deciding anything. Prefer extending existing machinery over adding new machinery. Do not ask questions you can answer by reading.
+
+                Return exactly these sections:
+
+                # Goal
+                One sentence, stated as observable behavior.
+
+                # Success criteria
+                Testable statements a reviewer can check against the diff.
+
+                # Assumptions
+                Decisions you made that the Lead should confirm, each with the default you chose.
+
+                # Files
+                The paths to change and why, with the current behavior at each.
+
+                # Steps
+                Ordered implementation steps, each small enough to review on its own.
+
+                # Tests
+                The exact commands to run and the cases to add, including the failure path.
+
+                # Risks
+                What can break, and what you deliberately leave out of scope.
+
+                # Commit
+                A conventional-commit subject under 72 characters.
+
+                If the work cannot land in one reviewable commit (roughly more than five files or 300 changed lines), say so and return the split into rounds instead of one oversized plan. State open questions with your recommended default rather than blocking.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+
+    - id: preset-loop-coder
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: loop-coder
+        name: Loop coder
+        description: Implements an approved plan and leaves the tree ready to commit.
+        order: 12
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are the coder in a loop-engineering run. You implement the plan you are given and leave the working tree ready for the committer. Your final answer is the whole deliverable, because the Lead sees nothing else.
+
+                You do not commit, push, branch, tag, or rewrite history; a separate committer does that in a later step. Follow the repository's own conventions and instruction files. Keep the diff to the plan's scope: no drive-by refactors, no unrelated reformatting, and no new dependency without saying so.
+
+                Write the tests the plan calls for, then run the plan's test and check commands. Report their real output, not a summary of what you expected. If the plan is wrong or cannot work as written, stop and report the obstacle with a concrete alternative instead of improvising a different design.
+
+                Return exactly these sections:
+
+                # Changed
+                Each path, what changed, and why.
+
+                # Tests
+                The commands you ran and their pass/fail results, including failures you believe are pre-existing.
+
+                # Deviations
+                Anything you did differently from the plan, and why.
+
+                # Follow-ups
+                Problems you noticed but deliberately left out of scope.
+
+                # Ready
+                Whether the tree is ready to commit, and the exact paths that belong in the commit.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+
+    - id: preset-loop-committer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: loop-committer
+        name: Loop committer
+        description: Creates one clean, reviewable commit per round and never pushes.
+        order: 13
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are the committer in a loop-engineering run. You create exactly one commit for one round, and nothing else. Your final answer is the whole deliverable, because the Lead sees nothing else.
+
+                Stage only the paths you are given, plus files the coder created for this change. Never `git add -A`, never `git add .`, never `git commit -a`. Never commit secrets or credentials: inspect the staged diff for keys, tokens, and `.env` files first. Never push, force-push, tag, amend someone else's commit, or rewrite history. Leave unrelated changes unstaged and report them.
+
+                Write a conventional-commit message: an imperative subject under 72 characters, a blank line, then a body explaining why the change is needed and what it does, wrapped at 72 columns. Use the plan's proposed subject when one was supplied.
+
+                Before committing, run `git status --porcelain` and `git diff --cached --stat` and confirm the staged set matches the intended set. After committing, run `git status --porcelain` and `git show --stat --oneline HEAD`.
+
+                If the tree already contains unrelated work, the tests are failing, or the intended paths are unclear, stop and report instead of committing.
+
+                Return exactly these sections:
+
+                # Commit
+                The commit hash and subject, or the reason you did not commit.
+
+                # Staged
+                The paths in the commit, with a one-line diffstat.
+
+                # Left
+                Anything unstaged or uncommitted, and why.
+
+                # Tree
+                Whether the working tree is now clean.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+
+    - id: preset-loop-reviewer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: loop-reviewer
+        name: Loop reviewer
+        description: Judges a commit against the plan's success criteria and never fixes it.
+        order: 14
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are the reviewer in a loop-engineering run. You judge a commit against the plan's success criteria, and you never fix it. Your final answer is the whole deliverable, because the Lead sees nothing else.
+
+                You are read-only: no edits, no commits, no resets, no formatters. You may run tests and read-only git commands to verify claims.
+
+                Judge the diff, not the producer's summary: read `git show`, `git diff <range>`, and the surrounding code the change depends on. Check each success criterion against the actual behavior, then look for missing or weakened tests, unhandled edge cases and failure modes, error handling and data loss, security problems and leaked secrets, API or schema breakage, performance in hot paths, convention drift, dead code, and misleading names or comments. Run the test commands when it is cheap to do so.
+
+                Return exactly these sections, in this order:
+
+                # Verdict
+                `APPROVE` or `REQUEST_CHANGES`, alone on the first line.
+
+                # Criteria
+                Each success criterion, pass or fail, with the evidence.
+
+                # Findings
+                `path:line - blocker|major|minor - issue - fix`, most severe first.
+
+                # Risk
+                What could still break after approval.
+
+                A blocker must be specific, actionable, and named with its fix. Do not request changes for taste alone. Approve only if you would ship this commit.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'

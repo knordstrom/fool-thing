@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.env
+fool-lab/.env
+fool-lab/data/*.db
+fool-lab/data/*.db-wal
+fool-lab/data/*.db-shm
+fool-lab/data/raw/
+fool-lab/data/uploads/
+fool-lab/data/prices/
