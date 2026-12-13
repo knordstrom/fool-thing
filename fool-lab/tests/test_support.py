@@ -243,3 +243,22 @@ def test_demo_loads_a_small_synthetic_dataset(conn, settings):
     assert stats["recommendations"] == 20
     assert stats["dataset"]["with_features"] > 0
     assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 20
+
+
+def test_demo_is_repeatable_and_does_not_duplicate(conn, settings):
+    first = load_demo(conn, settings, count=15)
+    second = load_demo(conn, settings, count=15)
+    assert first["recommendations"] == second["recommendations"] == 15
+    assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 15
+    assert conn.execute("SELECT COUNT(*) FROM emails WHERE source = 'demo'").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM prices WHERE source = 'synthetic'").fetchone()[0] > 0
+
+
+def test_demo_refuses_to_mix_with_real_recommendations(conn, settings):
+    from foollab.ingest.csv_import import import_csv_text
+
+    import_csv_text(conn, "date,ticker,action\n2024-01-02,AAPL,buy\n")
+    with pytest.raises(RuntimeError, match="own database"):
+        load_demo(conn, settings, count=5)
+    # the real row is untouched
+    assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 1

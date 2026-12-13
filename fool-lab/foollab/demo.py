@@ -35,9 +35,35 @@ DEMO_TICKERS = [
     ("TSLA", "Tesla"),
 ]
 DEMO_ANALYSTS = ["David Gardner", "Tom Gardner", "Ron Gross", "Brian Feroldi", "Emily Flippen", "Jason Moser"]
+DEMO_EVIDENCE = '[{"kind": "source", "detail": "synthetic demo row"}]'
+DEMO_MARKER = "%synthetic demo row%"
+
+
+def _refuse_to_mix(conn: sqlite3.Connection) -> None:
+    """Never add demo rows beside real recommendations."""
+    real = conn.execute(
+        "SELECT COUNT(*) FROM recommendations WHERE evidence IS NULL OR evidence NOT LIKE ?",
+        (DEMO_MARKER,),
+    ).fetchone()[0]
+    if real:
+        raise RuntimeError(
+            "This database contains recommendations that did not come from the demo. "
+            "Run the demo against its own database instead, for example:\n"
+            "  python -m foollab --db data/demo.db demo"
+        )
+
+
+def _clear_previous_demo(conn: sqlite3.Connection) -> None:
+    """Make the demo repeatable by removing only its own artifacts."""
+    conn.execute("DELETE FROM recommendations WHERE evidence LIKE ?", (DEMO_MARKER,))
+    conn.execute("DELETE FROM emails WHERE source = 'demo'")
+    conn.execute("DELETE FROM prices WHERE source = 'synthetic'")
+    conn.commit()
 
 
 def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) -> dict:
+    _refuse_to_mix(conn)
+    _clear_previous_demo(conn)
     rng = random.Random(2024)
     today = date.today()
     start = today - timedelta(days=1500)
@@ -80,7 +106,7 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
                 rec_date,
                 analyst,
                 confidence,
-                '[{"kind": "source", "detail": "synthetic demo row"}]',
+                DEMO_EVIDENCE,
                 now,
             ),
         )
