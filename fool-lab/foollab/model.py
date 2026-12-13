@@ -50,6 +50,27 @@ class TrainResult:
     reason: str = ""
 
 
+def _uses_synthetic_prices(conn: sqlite3.Connection, row: dict, settings: Settings) -> bool:
+    """Derive provenance from the price rows themselves, never from a JSON flag.
+
+    A row counts as synthetic when any price in its holding window — for the
+    stock or the benchmark — came from the synthetic provider. Missing price
+    rows are also refused: an unexplained row is not historical evidence.
+    """
+    start = row.get("entry_date") or row["rec_date"]
+    end = row.get("exit_date") or start
+    for ticker in (row["ticker"], settings.benchmark):
+        rows = conn.execute(
+            "SELECT source FROM prices WHERE ticker = ? AND date >= ? AND date <= ?",
+            (ticker, start, end),
+        ).fetchall()
+        if not rows:
+            return True
+        if any(item["source"] == "synthetic" for item in rows):
+            return True
+    return False
+
+
 def _matrix(rows: list[dict]) -> np.ndarray:
     return np.array([[np.nan if v is None else float(v) for v in feature_vector(row["features"])] for row in rows])
 
@@ -65,9 +86,10 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
             reason=f"need at least {threshold} completed recommendations at {horizon} days, have {len(rows)}",
         )
 
-    # A row with no provenance predates this rule, so it is treated as
-    # synthetic rather than trusted: the safe default is to refuse.
-    synthetic_rows = [row for row in rows if row["features"].get("_synthetic", True)]
+    # Provenance comes from the stored prices, not the feature JSON: a flag can
+    # be edited by anything with database access, the price rows cannot be
+    # silently relabelled without changing history.
+    synthetic_rows = [row for row in rows if _uses_synthetic_prices(conn, row, settings)]
     if synthetic_rows and not settings.allow_synthetic_training:
         return TrainResult(
             ok=False,
@@ -290,9 +312,10 @@ def _coefficients(pipeline: Pipeline) -> dict[str, float]:
 def load_model(conn: sqlite3.Connection, horizon: int, *, allow_synthetic: bool = False) -> dict | None:
     """Most recent usable artifact for this horizon.
 
-    Artifacts trained on synthetic prices, artifacts whose provenance is
-    unknown, and artifacts from older model versions are not served unless the
-    caller explicitly opts in (the test suite does; production does not).
+    Artifacts from older model versions, or whose provenance is unknown, are
+    never served. Artifacts that record synthetic training rows are also hidden,
+    unless the caller explicitly opts in (the test suite does; production does
+    not set that flag).
     """
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id DESC").fetchall():
         artifact = json.loads(row["artifact"])

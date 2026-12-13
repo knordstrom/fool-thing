@@ -222,14 +222,53 @@ def test_missing_provenance_is_treated_as_synthetic(conn, settings):
     assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == before
 
 
-def test_real_provenance_is_accepted(conn, settings):
+def test_edited_provenance_flag_cannot_spoof_training(conn, settings):
     from dataclasses import replace
 
     seed(conn, count=70)
     build_dataset(conn, settings, allow_network=False)
-    _set_provenance(conn, False)
+    _set_provenance(conn, False)  # pretend the synthetic rows were real
     result = train(conn, replace(settings, allow_synthetic_training=False), 252, minimum=10)
+    assert not result.ok
+    assert "synthetic prices" in result.reason
+
+
+def _insert_historical_prices(conn) -> None:
+    from datetime import date, timedelta
+
+    prices = {"AAPL": 100.0, "MSFT": 200.0, "SPY": 300.0}
+    rows = []
+    day = date(2020, 1, 1)
+    while day <= date(2026, 12, 31):
+        if day.weekday() < 5:
+            for ticker, price in list(prices.items()):
+                prices[ticker] = round(price * 1.0004, 4)
+                value = prices[ticker]
+                rows.append(
+                    (ticker, day.isoformat(), value, value, value, value, value, 1_000_000.0, "csv")
+                )
+        day += timedelta(days=1)
+    conn.executemany(
+        "INSERT OR REPLACE INTO prices(ticker, date, open, high, low, close, adj_close, volume, source)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        rows,
+    )
+    conn.commit()
+
+
+def test_historical_prices_produce_a_servable_model(conn, settings):
+    from dataclasses import replace
+
+    seed(conn, count=70)
+    _insert_historical_prices(conn)
+    csv_settings = replace(settings, price_source="csv", allow_synthetic_training=False)
+    report = build_dataset(conn, csv_settings, allow_network=False)
+    assert report.synthetic == []
+
+    result = train(conn, csv_settings, 252, minimum=10)
     assert result.ok, result.reason
+    assert result.artifact["synthetic_rows"] == 0
+    assert load_model(conn, 252) is not None
 
 
 def test_synthetic_trained_artifacts_are_not_served_by_default(conn, settings):
@@ -239,3 +278,15 @@ def test_synthetic_trained_artifacts_are_not_served_by_default(conn, settings):
     assert trained.ok
     assert load_model(conn, 252) is None
     assert load_model(conn, 252, allow_synthetic=True) is not None
+
+
+def test_unknown_provenance_is_never_served_even_with_the_opt_in(conn):
+    import json
+
+    conn.execute(
+        "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model','now','{}','{}',?)",
+        (json.dumps({"version": MODEL_VERSION, "horizon": 252, "metrics": {"n_test": 5}}),),
+    )
+    conn.commit()
+    assert load_model(conn, 252) is None
+    assert load_model(conn, 252, allow_synthetic=True) is None

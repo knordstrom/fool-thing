@@ -144,7 +144,7 @@ def test_bands_need_enough_pairs():
 def _seed_predictions(conn):
     conn.execute(
         "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model','now','{}','{}',?)",
-        (json.dumps({"version": 3, "trained_until": "2024-01-01"}),),
+        (json.dumps({"version": 4, "synthetic_rows": 0, "trained_until": "2024-01-01"}),),
     )
     run_id = conn.execute("SELECT id FROM runs").fetchone()[0]
     rec_ids = []
@@ -317,3 +317,30 @@ def test_demo_does_not_train_or_score(conn, settings):
     assert stats["models"].startswith("skipped")
     assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == 0
+    steps = {row[0] for row in conn.execute("SELECT DISTINCT step FROM pipeline_runs").fetchall()}
+    assert "train" not in steps
+
+
+def test_scorecard_ignores_predictions_from_unusable_models(conn):
+    import json
+
+    rec_id = conn.execute("SELECT id FROM recommendations LIMIT 1").fetchone()
+    if rec_id is None:
+        _seed_predictions(conn)
+        rec_id = conn.execute("SELECT id FROM recommendations LIMIT 1").fetchone()
+    rec_id = rec_id[0]
+
+    conn.execute(
+        "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model','now','{}','{}',?)",
+        (json.dumps({"version": 4, "synthetic_rows": 3, "trained_until": "2024-01-01"}),),
+    )
+    synthetic_run = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    conn.execute(
+        "INSERT INTO predictions(rec_id, horizon_days, model_run_id, probability, features_hash, created_at,"
+        " outcome_alpha, resolved_at) VALUES(?,252,?,0.7,'h','now',0.2,'now')",
+        (rec_id, synthetic_run),
+    )
+    conn.commit()
+
+    assert scorecard(conn, 252)["n_resolved"] == 6            # only the historical run
+    assert scorecard(conn, 252, allow_synthetic=True)["n_resolved"] == 7

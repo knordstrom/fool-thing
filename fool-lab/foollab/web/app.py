@@ -35,7 +35,7 @@ from ..db import session
 from ..ingest.csv_import import import_csv_text
 from ..ingest.mbox_import import ingest_mbox
 from ..market.store import get_bars
-from ..model import latest_models, load_model, predict
+from ..model import MODEL_VERSION, latest_models, load_model, predict
 from ..pipeline import STEP_IDS, PipelineBusy, start_step
 from ..pipeline import status as pipeline_status
 from ..ranking import FEATURE_LABELS, rank
@@ -118,6 +118,32 @@ def summarize_cached(conn: sqlite3.Connection, settings: Settings, horizon: int)
     return result
 
 
+def _usable_prediction_count(conn: sqlite3.Connection, settings: Settings, *, resolved: bool) -> int:
+    """Count predictions made by model artifacts this installation would serve."""
+    run_ids = []
+    for row in conn.execute("SELECT id, artifact FROM runs WHERE kind = 'model'").fetchall():
+        try:
+            artifact = json.loads(row["artifact"] or "{}")
+        except json.JSONDecodeError:
+            continue
+        if artifact.get("version") != MODEL_VERSION:
+            continue
+        synthetic_rows = artifact.get("synthetic_rows")
+        if synthetic_rows is None or (synthetic_rows and not settings.allow_synthetic_training):
+            continue
+        run_ids.append(int(row["id"]))
+    if not run_ids:
+        return 0
+    placeholders = ",".join("?" for _ in run_ids)
+    clause = " AND resolved_at IS NOT NULL" if resolved else ""
+    return int(
+        conn.execute(
+            f"SELECT COUNT(*) FROM predictions WHERE model_run_id IN ({placeholders}){clause}",
+            tuple(run_ids),
+        ).fetchone()[0]
+    )
+
+
 def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
     def scalar(sql: str, args: tuple = ()) -> int:
         row = conn.execute(sql, args).fetchone()
@@ -132,8 +158,8 @@ def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
         "unpriceable": scalar("SELECT COUNT(*) FROM recommendations WHERE status = 'unpriceable'"),
         "labelled": scalar("SELECT COUNT(*) FROM labels WHERE horizon_days = ?", (horizon,)),
         "horizon": horizon,
-        "predictions": scalar("SELECT COUNT(*) FROM predictions"),
-        "resolved_predictions": scalar("SELECT COUNT(*) FROM predictions WHERE resolved_at IS NOT NULL"),
+        "predictions": _usable_prediction_count(conn, settings, resolved=False),
+        "resolved_predictions": _usable_prediction_count(conn, settings, resolved=True),
         "decisions": scalar("SELECT COUNT(*) FROM decisions"),
         "low_confidence": scalar("SELECT COUNT(*) FROM recommendations WHERE confidence < 0.6"),
     }
@@ -292,7 +318,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session(settings.db_path) as conn:
             panel = load_panel(conn, horizon)
             flags = _data_flags(conn, settings)
-            shadow = scorecard(conn, horizon)
+            shadow = scorecard(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
             models = latest_models(conn, allow_synthetic=settings.allow_synthetic_training)
         if action:
             panel = [row for row in panel if row.get("action") == action]
@@ -350,7 +376,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         horizon = horizon or settings.default_horizon
         with session(settings.db_path) as conn:
             models = latest_models(conn, allow_synthetic=settings.allow_synthetic_training)
-            shadow = scorecard(conn, horizon)
+            shadow = scorecard(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
             artifact = load_model(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
             flags = _data_flags(conn, settings)
         folds = []
@@ -647,7 +673,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/shadowbook")
     def api_shadowbook(horizon: int | None = None) -> JSONResponse:
         with session(settings.db_path) as conn:
-            result = scorecard(conn, horizon or settings.default_horizon)
+            result = scorecard(conn, horizon or settings.default_horizon, allow_synthetic=settings.allow_synthetic_training)
         result.pop("recent", None)
         return JSONResponse(result)
 
