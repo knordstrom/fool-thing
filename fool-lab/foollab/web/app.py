@@ -461,10 +461,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/recommendations", response_class=HTMLResponse)
     def recommendations(request: Request, service: str = "", action: str = "", q: str = "") -> HTMLResponse:
         sql = (
-            "SELECT r.*, f.entry_date, f.feature_json, l.alpha, l.beat"
+            "SELECT r.*, f.entry_date, f.feature_json, l.alpha, l.beat,"
+            " e.subject AS email_subject, e.received_at AS email_received"
             " FROM recommendations r"
             " LEFT JOIN features f ON f.rec_id = r.id"
             " LEFT JOIN labels l ON l.rec_id = r.id AND l.horizon_days = ?"
+            " LEFT JOIN emails e ON e.id = r.email_id"
             " WHERE 1=1"
         )
         args: list = [settings.default_horizon]
@@ -492,6 +494,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             services=sorted(services),
             actions=sorted(actions),
             filters={"service": service, "action": action, "q": q},
+        )
+
+    @app.get("/tickers/{ticker}", response_class=HTMLResponse)
+    def ticker_page(request: Request, ticker: str) -> HTMLResponse:
+        symbol = ticker.upper()
+        with session(settings.db_path) as conn:
+            panel = load_panel(conn, settings.default_horizon)
+            calls = [row for row in panel if row["ticker"] == symbol]
+            linked = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT DISTINCT e.* FROM emails e JOIN recommendations r ON r.email_id = e.id"
+                    " WHERE r.ticker = ? ORDER BY e.received_at DESC",
+                    (symbol,),
+                ).fetchall()
+            ]
+            linked_ids = {row["id"] for row in linked}
+            pattern = f"%{symbol}%"
+            mentions = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT * FROM emails WHERE subject LIKE ? OR body LIKE ?"
+                    " ORDER BY received_at DESC LIMIT 50",
+                    (pattern, pattern),
+                ).fetchall()
+                if row["id"] not in linked_ids
+            ]
+            decisions = {row["rec_id"]: dict(row) for row in conn.execute("SELECT * FROM decisions").fetchall()}
+            if not calls and not linked and not mentions:
+                return render(request, "missing.html", what=f"history for {symbol}")
+        company = next((row.get("company") for row in calls if row.get("company")), None)
+        labelled = [row for row in calls if row.get("alpha") is not None]
+        return render(
+            request,
+            "ticker.html",
+            ticker=symbol,
+            company=company,
+            calls=calls,
+            decisions=decisions,
+            linked=linked,
+            mentions=mentions,
+            labelled=labelled,
+            horizon=settings.default_horizon,
         )
 
     @app.get("/recommendations/{rec_id}", response_class=HTMLResponse)
