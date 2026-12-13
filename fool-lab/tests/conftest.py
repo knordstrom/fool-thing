@@ -17,6 +17,7 @@ def settings(tmp_path):
         default_horizon=252,
         min_labels_for_model=20,
         min_labels_for_analysis=10,
+        allow_synthetic_training=True,
     )
 
 

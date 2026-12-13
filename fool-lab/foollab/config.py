@@ -64,6 +64,7 @@ class Settings:
     default_horizon: int = 252
     min_labels_for_model: int = 60
     min_labels_for_analysis: int = 20
+    allow_synthetic_training: bool = False
     env: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -112,6 +113,7 @@ class Settings:
             horizons=horizons,
             default_horizon=_as_int(get("DEFAULT_HORIZON"), 252) or 252,
             min_labels_for_model=_as_int(get("MIN_LABELS_FOR_MODEL"), 60) or 60,
+            allow_synthetic_training=_as_bool(get("ALLOW_SYNTHETIC_TRAINING"), False),
             min_labels_for_analysis=_as_int(get("MIN_LABELS_FOR_ANALYSIS"), 20) or 20,
             env=merged,
         )

@@ -15,6 +15,8 @@ import json
 import sqlite3
 from statistics import mean
 
+from .model import MODEL_VERSION
+
 BANDS = 5
 
 
@@ -43,11 +45,30 @@ def _bands(pairs: list[tuple[float, float]]) -> list[dict]:
     return out
 
 
-def scorecard(conn: sqlite3.Connection, horizon: int | None = None) -> dict:
-    """Frozen predictions, their resolved outcomes, and the decision comparison."""
+def _usable_artifact(artifact: dict, allow_synthetic: bool) -> bool:
+    if artifact.get("version") != MODEL_VERSION:
+        return False
+    synthetic_rows = artifact.get("synthetic_rows")
+    if synthetic_rows is None:
+        return False
+    return bool(synthetic_rows == 0 or allow_synthetic)
+
+
+def scorecard(
+    conn: sqlite3.Connection,
+    horizon: int | None = None,
+    *,
+    allow_synthetic: bool = False,
+) -> dict:
+    """Frozen predictions, their resolved outcomes, and the decision comparison.
+
+    Predictions made by an unusable model — an older version, unknown
+    provenance, or synthetic training rows the caller did not opt into — are
+    excluded, so a retired model cannot keep estimating on the page.
+    """
     where = "WHERE p.horizon_days = ?" if horizon else ""
     args: tuple = (horizon,) if horizon else ()
-    rows = [
+    raw_rows = [
         dict(row)
         for row in conn.execute(
             "SELECT p.*, r.ticker, r.company, r.service, r.rec_date, r.analyst, m.created_at AS model_created_at,"
@@ -59,13 +80,17 @@ def scorecard(conn: sqlite3.Connection, horizon: int | None = None) -> dict:
             args,
         ).fetchall()
     ]
-    for row in rows:
+    rows = []
+    for row in raw_rows:
         try:
             artifact = json.loads(row.pop("model_artifact") or "{}")
         except json.JSONDecodeError:
-            artifact = {}
+            continue
+        if not _usable_artifact(artifact, allow_synthetic):
+            continue
         row["model_version"] = artifact.get("version")
         row["trained_until"] = artifact.get("trained_until")
+        rows.append(row)
 
     resolved = [row for row in rows if row.get("outcome_alpha") is not None]
     pairs = [(float(row["probability"]), float(row["outcome_alpha"])) for row in resolved]

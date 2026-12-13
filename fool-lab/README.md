@@ -57,7 +57,8 @@ The demo writes **synthetic** prices. The dashboard, priority page, and evidence
 and any conclusion from the demo is a conclusion about a random walk, not about the Motley Fool. It is
 repeatable: a second run replaces its own rows instead of duplicating them. It refuses to run against a
 database that holds real recommendations or real prices, so keep it in its own file with
-`--db data/demo.db` rather than mixing it into `data/fool_lab.db`.
+`--db data/demo.db` rather than mixing it into `data/fool_lab.db`. It does not train a model
+(synthetic prices are for exploring the interface, never for fitting), so its ranking shows no scores.
 
 ## Using your own mail
 
@@ -138,6 +139,14 @@ Order matters: `prices` before `build`, `build` before `train`, `train` before `
   Recommendations without usable prices keep a row with an `unpriceable` status and are counted.
 - **Small samples fail loudly.** Under `FOOL_LAB_MIN_LABELS_FOR_ANALYSIS` (20) the verdict is
   "insufficient"; under `FOOL_LAB_MIN_LABELS_FOR_MODEL` (60) training refuses.
+- **Synthetic prices never train a model.** `train()` derives provenance from the stored price rows in
+  each holding window, not from a flag that could be edited: if the stock or the benchmark has synthetic
+  bars there, the row is refused, and rows with no prices are refused too. Models trained on synthetic
+  prices are never served — artifacts record their own provenance, `load_model` hides synthetic or
+  unknown ones, the model version was bumped to retire older artifacts, and frozen predictions from a
+  retired model are excluded from the shadow book and the counts. The demo therefore shows the
+  interface but fits nothing, and its ranking shows no scores. `FOOL_LAB_ALLOW_SYNTHETIC_TRAINING` is a
+  test-only convention: setting it lets synthetic artifacts load, which production must not do.
 
 ## Reading the output
 

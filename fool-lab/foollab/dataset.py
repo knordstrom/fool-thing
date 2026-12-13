@@ -94,6 +94,7 @@ def build_dataset(
         report.blocked = [f"{ticker}: {error}" for ticker, error in sorted(failed.items())]
 
     bars_by_ticker: dict[str, Bars] = {}
+    synthetic_tickers: set[str] = set()
     refused: dict[str, str] = {}
     for ticker in universe:
         rows = get_bars(conn, ticker, start, end)
@@ -106,6 +107,7 @@ def build_dataset(
             continue
         bars_by_ticker[ticker] = Bars.from_rows(rows)
         if "synthetic" in sources:
+            synthetic_tickers.add(ticker)
             report.synthetic.append(ticker)
 
     bench = bars_by_ticker.get(settings.benchmark)
@@ -170,6 +172,9 @@ def build_dataset(
         )
         features["entry_price"] = bars.adj[entry_index]
         features["bench_entry"] = bench.adj[bench_entry_index]
+        # Provenance travels with the row so training can refuse a model fitted
+        # on generated prices, even if a caller overlooked the setting.
+        features["_synthetic"] = ticker in synthetic_tickers or settings.benchmark in synthetic_tickers
 
         conn.execute(
             "INSERT INTO features(rec_id, as_of, entry_date, feature_json) VALUES(?,?,?,?)"
