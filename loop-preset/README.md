@@ -41,8 +41,9 @@ Consequences:
 - **Pull requests are atoms too.** One PR per atom, or a short stack of atoms sharing one outcome. The
   title is the atom's intent rather than the round's, the body lists exactly the commits present, and the
   PR stays a draft while checks are red. More than roughly six files or 300 changed lines is two PRs.
-- **Nothing is pushed before review.** The Lead pushes and opens the PR only after an APPROVE and only
-  when you ask for that action in that round.
+- **Merge requests are the deliverable.** The Lead pushes the feature branch and opens the merge
+  request as the normal end of an atom, then sends it to the reviewer. Merging waits for the reviewer's
+  approval and your go-ahead, and the branch is deleted afterwards.
 
 ## Use it
 
@@ -77,8 +78,9 @@ coverage so the gate is visible.
    listing its commits, checks, and review notes.
 3. Send the request to the reviewer agent; iterate until it approves. A green request is not a done
    request.
-4. Merge with a merge commit after the reviewer approves and the human gates it, then delete the feature
-   branch locally and on the remote and fast-forward `main`.
+4. Merge on the hosting service (`gh pr merge --merge`) after the reviewer approves and the human gates
+   it, then delete the feature branch locally and on the remote and fast-forward `main`. Merging is the
+   only step that waits for the human; opening the request does not.
 
 The merge request is the deliverable; the commit is only how it gets there.
 
