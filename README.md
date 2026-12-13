@@ -45,8 +45,8 @@ cd fool-lab
 ```
 
 CI runs the same suite on Python 3.11 and 3.12 for every push and pull request, lints with `ruff`, and
-enforces a coverage floor of 75%. `--cov-branch` means the percentages cover branch targets, not only
-lines.
+requires branch coverage to stay **above 85%** (85.0% fails) and combined coverage at or above 85%.
+`--cov-branch` means the percentages cover branch targets, not only lines.
 
 ## Nothing here is investment advice
 

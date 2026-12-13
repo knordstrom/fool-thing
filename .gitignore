@@ -16,3 +16,5 @@ fool-lab/coverage.xml
 fool-lab/.coverage
 coverage.xml
 htmlcov/
+coverage.json
+fool-lab/coverage.json

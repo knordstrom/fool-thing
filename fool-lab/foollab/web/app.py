@@ -43,6 +43,7 @@ from ..shadowbook import scorecard
 from . import charts
 
 WEB_DIR = Path(__file__).resolve().parent
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 TEMPLATES.env.globals.update(app_name=APP_NAME, version=__version__)
 
@@ -573,9 +574,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/import/upload")
     async def import_upload(request: Request, file: UploadFile) -> RedirectResponse:
         _require_same_origin(request)
-        limit = 50 * 1024 * 1024
-        raw = await file.read(limit + 1)
-        if len(raw) > limit:
+        raw = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw) > MAX_UPLOAD_BYTES:
             return RedirectResponse(url="/pipeline?msg=Upload+refused", status_code=303)
         name = (file.filename or "upload").lower()
         try:

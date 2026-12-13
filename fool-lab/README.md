@@ -161,7 +161,8 @@ foollab/
   ranking.py         priority list, alpha bands, capped size heuristic
   web/               FastAPI app, Jinja templates, one stylesheet
   demo.py            synthetic dataset for exploration
-tests/               45 tests, including no-lookahead, purge, frozen-prediction, and ticker-cluster guarantees
+tests/               129 tests, including no-lookahead, purge, frozen-prediction, ticker-cluster,
+                     refusal-path, and parser edge-case guarantees
 ```
 
 Storage is one SQLite file at `data/fool_lab.db`. Derived tables (`features`, `labels`, `runs`) can be
@@ -199,12 +200,15 @@ These are deliberate, documented limits rather than mysteries:
 
 ```bash
 ../.venv/bin/pip install -r requirements-dev.txt
-../.venv/bin/python -m pytest -q --cov=foollab --cov-branch --cov-report=term-missing
+../.venv/bin/python -m pytest -q --cov=foollab --cov-branch --cov-report=term-missing --cov-report=json
+python ../scripts/check_branch_coverage.py coverage.json 85
 ```
 
 `.github/workflows/ci.yml` runs `ruff` and the suite on Python 3.11 and 3.12 for every push and pull
-request, fails below **75%** coverage, and uploads `coverage.xml`. The badge numbers include branch
-coverage (`--cov-branch`), not just executed lines.
+request, requires **branch coverage above 85%** (85.0% fails) plus combined coverage of at least 85%,
+and uploads `coverage.xml`. The badge numbers include branch coverage (`--cov-branch`), not just
+executed lines. Edge cases are part of the contract: every behavior is expected to ship a failure or
+boundary test alongside its happy path, not only line coverage.
 
 **Coverage by branch.** On a successful push, a second job reads `coverage.xml` and writes
 `coverage-<branch>.json` to the `badges` branch; `main` also updates `coverage-main.json`, which is what

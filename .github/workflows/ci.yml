@@ -45,7 +45,11 @@ jobs:
             --cov-branch \
             --cov-report=term-missing \
             --cov-report=xml \
-            --cov-fail-under=75
+            --cov-report=json \
+            --cov-fail-under=85
+
+      - name: Branch coverage gate (must exceed 85%)
+        run: python ../scripts/check_branch_coverage.py coverage.json 85
 
       - name: Coverage summary
         run: |
@@ -54,6 +58,7 @@ jobs:
             echo '```'
             python -m coverage report
             echo '```'
+            python ../scripts/check_branch_coverage.py coverage.json 85 || true
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
