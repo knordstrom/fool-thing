@@ -71,3 +71,38 @@ def test_ingest_rejects_a_missing_file(cli_env, capsys):
 def test_unknown_command_is_a_usage_error(cli_env):
     with pytest.raises(SystemExit):
         main(["nonsense"])
+
+
+def test_demo_cli_is_repeatable(cli_env, capsys):
+    tmp_path, _ = cli_env
+    db = tmp_path / "demo.db"
+    assert main(["--db", str(db), "demo"]) == 0
+    capsys.readouterr()
+
+    def counts() -> dict:
+        with session(db) as conn:
+            return {
+                table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("recommendations", "emails", "runs", "pipeline_runs")
+            }
+
+    first = counts()
+    assert main(["--db", str(db), "demo"]) == 0
+    assert counts() == first
+
+
+def test_demo_cli_refuses_a_database_with_real_data(cli_env, capsys):
+    tmp_path, csv_path = cli_env
+    db = tmp_path / "mixed.db"
+    assert main(["--db", str(db), "ingest", str(csv_path)]) == 0
+    capsys.readouterr()
+
+    with session(db) as conn:
+        before = conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0]
+
+    assert main(["--db", str(db), "demo"]) == 1
+    captured = capsys.readouterr()
+    assert "own database" in captured.err
+    assert "Traceback" not in captured.err
+    with session(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == before

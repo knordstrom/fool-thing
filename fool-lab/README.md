@@ -54,7 +54,10 @@ The weekly job (also the *Run weekly* button) is `../.venv/bin/python -m foollab
 cron with the line the Pipeline page prints.
 
 The demo writes **synthetic** prices. The dashboard, priority page, and evidence page all flag them,
-and any conclusion from the demo is a conclusion about a random walk, not about the Motley Fool.
+and any conclusion from the demo is a conclusion about a random walk, not about the Motley Fool. It is
+repeatable: a second run replaces its own rows instead of duplicating them. It refuses to run against a
+database that holds real recommendations or real prices, so keep it in its own file with
+`--db data/demo.db` rather than mixing it into `data/fool_lab.db`.
 
 ## Using your own mail
 
