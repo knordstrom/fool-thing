@@ -135,3 +135,17 @@ def test_sync_since_rejects_a_future_date(cli_env, monkeypatch, capsys):
 def test_sync_since_rejects_a_malformed_date(cli_env):
     with pytest.raises(SystemExit):
         main(["sync", "--since", "not-a-date"])
+
+
+def test_cli_reports_a_vault_error_instead_of_a_traceback(cli_env, monkeypatch, capsys):
+    from foollab.cli import main
+    from foollab.vault import VaultError
+
+    def broken(*args, **kwargs):
+        raise VaultError("the vault key no longer matches")
+
+    monkeypatch.setattr("foollab.cli.sync_imap", broken)
+    assert main(["sync"]) == 1
+    assert "no longer matches" in capsys.readouterr().err
+
+

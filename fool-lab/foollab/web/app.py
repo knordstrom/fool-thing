@@ -50,6 +50,7 @@ from ..vault import (
     get_imap,
     put_imap,
     resolve_imap,
+    validate,
 )
 from . import charts
 
@@ -578,18 +579,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return RedirectResponse(url=f"/vault?msg={quote('port must be a number')}", status_code=303)
 
         with session(settings.db_path) as conn:
-            existing = get_imap(conn, settings)
-            if not password and existing is not None:
-                password = existing.password
             try:
                 if not password:
-                    raise VaultError("password is required")
-                if not 1 <= port <= 65535:
-                    raise VaultError("port must be between 1 and 65535")
-                if not host:
-                    raise VaultError("host is required")
-                if not user:
-                    raise VaultError("user is required")
+                    # Only decrypt the old secret when the new one is blank; a
+                    # rotated key must not block a fresh password from overwriting.
+                    existing = get_imap(conn, settings)
+                    if existing is not None:
+                        password = existing.password
+                    else:
+                        raise VaultError("password is required")
+                validate(host, port, user, password)
                 put_imap(
                     conn,
                     settings,

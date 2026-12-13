@@ -196,3 +196,98 @@ def test_validate_rejects_missing_fields():
         vault.validate("h", 993, "u", "")
     with pytest.raises(VaultError, match="port"):
         vault.validate("h", 0, "u", "p")
+
+
+def test_credentials_can_be_replaced_after_a_key_rotation(conn, settings, monkeypatch):
+    vault.put_imap(conn, settings, _creds(password="old-secret"))
+    monkeypatch.setenv(
+        "FOOL_LAB_VAULT_KEY", base64.urlsafe_b64encode(bytes(range(1, 33))).decode()
+    )
+    client = TestClient(create_app(settings))
+    page = client.get("/vault").text
+    assert "no longer matches" in page
+
+    # A supplied password overwrites the unreadable secret: recovery works.
+    response = client.post(
+        "/vault/imap",
+        data={"host": "h", "port": "993", "user": "u", "password": "new-secret"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert vault.get_imap(conn, settings).password == "new-secret"
+
+
+def test_blank_password_under_a_rotated_key_reports_the_error(conn, settings, monkeypatch):
+    vault.put_imap(conn, settings, _creds(password="old-secret"))
+    monkeypatch.setenv(
+        "FOOL_LAB_VAULT_KEY", base64.urlsafe_b64encode(bytes(range(1, 33))).decode()
+    )
+    client = TestClient(create_app(settings))
+    response = client.post(
+        "/vault/imap",
+        data={"host": "h", "port": "993", "user": "u", "password": ""},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "no%20longer%20matches" in response.headers["location"]
+
+
+def test_existing_key_file_must_be_owner_only(conn, settings, monkeypatch):
+    monkeypatch.delenv("FOOL_LAB_VAULT_KEY")
+    path = vault.key_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(range(32)))
+    path.chmod(0o644)
+    with pytest.raises(VaultError, match="readable by others"):
+        vault.put_imap(conn, settings, _creds())
+
+
+def test_a_pre_created_key_file_is_reused(conn, settings, monkeypatch):
+    monkeypatch.delenv("FOOL_LAB_VAULT_KEY")
+    path = vault.key_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = bytes(range(32))
+    path.write_bytes(key)
+    path.chmod(0o600)
+    vault.put_imap(conn, settings, _creds())
+    assert vault.get_imap(conn, settings).password == "hunter2-secret"
+
+
+def test_each_write_uses_a_fresh_nonce(conn, settings):
+    vault.put_imap(conn, settings, _creds(password="one"))
+    first = conn.execute("SELECT nonce, ciphertext FROM vault_secrets").fetchone()
+    vault.put_imap(conn, settings, _creds(password="two"))
+    second = conn.execute("SELECT nonce, ciphertext FROM vault_secrets").fetchone()
+    assert bytes(first["nonce"]) != bytes(second["nonce"])
+    assert bytes(first["ciphertext"]) != bytes(second["ciphertext"])
+
+
+def test_a_future_payload_version_is_refused(conn, settings):
+    import json
+
+    from foollab.vault import _AAD, _cipher
+
+    nonce = b"n" * 12
+    payload = json.dumps({"version": 2, "imap": {"host": "h", "port": 993, "user": "u", "password": "p"}})
+    conn.execute(
+        "INSERT INTO vault_secrets(name, nonce, ciphertext, updated_at) VALUES('imap', ?, ?, 'now')",
+        (nonce, _cipher(settings).encrypt(nonce, payload.encode(), _AAD)),
+    )
+    conn.commit()
+    with pytest.raises(VaultError, match="newer version"):
+        vault.get_imap(conn, settings)
+
+
+def test_the_dataclass_repr_hides_the_password():
+    assert "hunter2-secret" not in repr(_creds())
+
+
+def test_init_db_adds_the_vault_table_to_an_existing_database(conn):
+    from foollab.db import init_db
+
+    conn.execute("DROP TABLE vault_secrets")
+    conn.commit()
+    init_db(conn)
+    assert conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='vault_secrets'"
+    ).fetchone()

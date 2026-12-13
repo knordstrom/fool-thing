@@ -34,6 +34,7 @@ from .model import train as train_model
 from .news import fetch_many
 from .pipeline import run_all
 from .ranking import rank
+from .vault import VaultError
 
 
 def _print_json(payload: dict) -> None:
@@ -58,8 +59,12 @@ def cmd_sync(args, settings: Settings) -> int:
     if args.since is not None and args.since > date.today():
         print("sync: --since cannot be in the future", file=sys.stderr)
         return 2
-    with session(settings.db_path) as conn:
-        stats = sync_imap(conn, settings, limit=args.limit, since=args.since)
+    try:
+        with session(settings.db_path) as conn:
+            stats = sync_imap(conn, settings, limit=args.limit, since=args.since)
+    except VaultError as exc:
+        print(f"sync: {exc}", file=sys.stderr)
+        return 1
     _print_json(stats)
     return 0
 

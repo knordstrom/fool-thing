@@ -18,7 +18,8 @@ import json
 import os
 import secrets
 import sqlite3
-from dataclasses import asdict, dataclass
+import stat
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -42,7 +43,7 @@ class ImapCredentials:
     host: str
     port: int
     user: str
-    password: str
+    password: str = field(repr=False)
     folder: str = "INBOX"
     search: str = 'FROM "fool.com"'
     ssl: bool = True
@@ -85,19 +86,30 @@ def _load_or_create_key(settings: Settings) -> bytes:
 
     path = key_path(settings)
     if path.exists():
-        key = path.read_bytes()
-        if len(key) != _KEY_BYTES:
-            raise VaultError(f"vault key at {path} is corrupt; restore it or add credentials again")
-        return key
+        return _read_key(path)
 
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     key = secrets.token_bytes(_KEY_BYTES)
     # O_EXCL + mode 0600 means the key is never briefly world-readable.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # Another thread or process won the first-write race; use its key.
+        return _read_key(path)
     try:
         os.write(fd, key)
     finally:
         os.close(fd)
+    return key
+
+
+def _read_key(path: Path) -> bytes:
+    key = path.read_bytes()
+    if len(key) != _KEY_BYTES:
+        raise VaultError(f"vault key at {path} is corrupt; restore it or add credentials again")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        raise VaultError(f"vault key at {path} is readable by others ({oct(mode)}); run: chmod 600 {path}")
     return key
 
 
@@ -132,8 +144,15 @@ def get_imap(conn: sqlite3.Connection, settings: Settings) -> ImapCredentials | 
             "the vault key no longer matches the stored credentials; restore the old key "
             "or re-enter the credentials on the Vault page"
         ) from exc
-    data = json.loads(payload.decode("utf-8"))
-    return ImapCredentials(**data["imap"])
+    try:
+        data = json.loads(payload.decode("utf-8"))
+        if data.get("version") != 1:
+            raise ValueError("unsupported payload version")
+        return ImapCredentials(**data["imap"])
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise VaultError(
+            "the vault payload is corrupt or from a newer version; re-enter the credentials"
+        ) from exc
 
 
 def delete_imap(conn: sqlite3.Connection) -> bool:
