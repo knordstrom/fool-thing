@@ -28,6 +28,8 @@ def cli_env(monkeypatch, tmp_path):
     monkeypatch.setenv("FOOL_LAB_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("FOOL_LAB_PRICE_SOURCE", "synthetic")
     monkeypatch.setenv("FOOL_LAB_MIN_LABELS_FOR_MODEL", "20")
+    # Tests use synthetic fixtures; production refuses this by default.
+    monkeypatch.setenv("FOOL_LAB_ALLOW_SYNTHETIC_TRAINING", "1")
     csv_path = tmp_path / "calls.csv"
     seed_csv(csv_path)
     return tmp_path, csv_path

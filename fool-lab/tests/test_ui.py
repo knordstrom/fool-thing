@@ -60,7 +60,7 @@ def test_build_resolves_a_frozen_prediction_only_once(conn, settings):
     seed(conn)
     build_dataset(conn, settings, allow_network=False)
     train(conn, settings, 252)
-    model = load_model(conn, 252)
+    model = load_model(conn, 252, allow_synthetic=True)
     assert model is not None
     panel = load_panel(conn, 252)
     labelled = next(row for row in panel if row["beat"] is not None)

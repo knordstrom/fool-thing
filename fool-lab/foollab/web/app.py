@@ -293,7 +293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             panel = load_panel(conn, horizon)
             flags = _data_flags(conn, settings)
             shadow = scorecard(conn, horizon)
-            models = latest_models(conn)
+            models = latest_models(conn, allow_synthetic=settings.allow_synthetic_training)
         if action:
             panel = [row for row in panel if row.get("action") == action]
         if service:
@@ -349,9 +349,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def model_page(request: Request, horizon: int | None = None) -> HTMLResponse:
         horizon = horizon or settings.default_horizon
         with session(settings.db_path) as conn:
-            models = latest_models(conn)
+            models = latest_models(conn, allow_synthetic=settings.allow_synthetic_training)
             shadow = scorecard(conn, horizon)
-            artifact = load_model(conn, horizon)
+            artifact = load_model(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
             flags = _data_flags(conn, settings)
         folds = []
         coefficients = []
@@ -490,7 +490,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             flags = _data_flags(conn, settings)
             decisions_row = _decision(conn, rec_id)
             comparables = nearest_calls(conn, rec_id, horizon=settings.default_horizon, k=5, same_service=True)
-            artifact = load_model(conn, settings.default_horizon)
+            artifact = load_model(conn, settings.default_horizon, allow_synthetic=settings.allow_synthetic_training)
             contributions = []
             probability = None
             if artifact and item["features"]:

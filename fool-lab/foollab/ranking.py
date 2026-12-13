@@ -102,7 +102,7 @@ def rank(
     actions: tuple[str, ...] = ("buy", "add"),
 ) -> dict:
     horizon = horizon or settings.default_horizon
-    model = load_model(conn, horizon)
+    model = load_model(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
     panel = load_panel(conn, horizon)
     open_rows = [row for row in panel if row.get("beat") is None and row.get("action") in actions]
     bands = (model or {}).get("alpha_bands") or []

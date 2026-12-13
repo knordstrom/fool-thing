@@ -17,7 +17,6 @@ from .config import Settings
 from .dataset import build_dataset
 from .market.providers import SyntheticProvider
 from .market.store import upsert_bars
-from .model import train
 from .ranking import rank
 
 DEMO_TICKERS = [
@@ -135,13 +134,9 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
     # a normal run would (correctly) refuse to label anything from them.
     demo_settings = replace(settings, price_source="synthetic")
     report = build_dataset(conn, demo_settings, allow_network=False)
-    trained = {}
-    for horizon in demo_settings.horizons:
-        result = train(conn, demo_settings, horizon)
-        trained[str(horizon)] = {"ok": result.ok, "n": result.n, "reason": result.reason}
     # Recent pipeline runs and a couple of no-call emails, so the demo shows
     # what a live installation looks like rather than an empty rail.
-    for offset, step in enumerate(["sync", "parse", "prices", "news", "build", "train", "rank"]):
+    for offset, step in enumerate(["sync", "parse", "prices", "news", "build", "rank"]):
         when = (datetime.now(tz=UTC) - timedelta(minutes=60 - offset * 7)).isoformat(timespec="seconds")
         conn.execute(
             "INSERT INTO pipeline_runs(step, started_at, finished_at, status, counts) VALUES(?,?,?, 'ok', ?)",
@@ -161,14 +156,14 @@ def load_demo(conn: sqlite3.Connection, settings: Settings, count: int = 120) ->
             ),
         )
 
-    # Freeze predictions for the open calls so the shadow book has content.
     frozen = rank(conn, demo_settings, horizon=demo_settings.default_horizon, limit=500)
 
     return {
-        "predictions": frozen["total_open"],
+        "open_calls": frozen["total_open"],
+        "predictions": conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0],
         "recommendations": len(rows),
         "tickers": len(DEMO_TICKERS) + 1,
         "dataset": report.as_dict(),
-        "models": trained,
+        "models": "skipped: synthetic prices are never used for modeling",
         "warning": "prices are synthetic; do not read these results as evidence about real recommendations",
     }

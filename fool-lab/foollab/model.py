@@ -37,7 +37,7 @@ from .config import Settings
 from .dataset import feature_vector, labelled_rows
 from .market.features import NUMERIC_FEATURES
 
-MODEL_VERSION = 3
+MODEL_VERSION = 4
 
 
 @dataclass
@@ -63,6 +63,20 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
             horizon=horizon,
             n=len(rows),
             reason=f"need at least {threshold} completed recommendations at {horizon} days, have {len(rows)}",
+        )
+
+    # A row with no provenance predates this rule, so it is treated as
+    # synthetic rather than trusted: the safe default is to refuse.
+    synthetic_rows = [row for row in rows if row["features"].get("_synthetic", True)]
+    if synthetic_rows and not settings.allow_synthetic_training:
+        return TrainResult(
+            ok=False,
+            horizon=horizon,
+            n=len(rows),
+            reason=(
+                f"{len(synthetic_rows)} of {len(rows)} labelled rows were built from synthetic prices; "
+                "modeling requires historical market data"
+            ),
         )
 
     labels = np.array([1 if row["beat"] == 1 else 0 for row in rows])
@@ -108,6 +122,7 @@ def train(conn: sqlite3.Connection, settings: Settings, horizon: int, *, minimum
         "scaler_mean": [float(v) for v in pipeline.named_steps["scale"].mean_],
         "scaler_scale": [float(v) if v else 1.0 for v in pipeline.named_steps["scale"].scale_],
         "metrics": metrics,
+        "synthetic_rows": len(synthetic_rows),
         "base_rate": float(y.mean()),
         # Out-of-fold alpha by predicted-probability band; the ranking page uses
         # these instead of in-sample numbers.
@@ -272,24 +287,37 @@ def _coefficients(pipeline: Pipeline) -> dict[str, float]:
     return {name: float(value) for name, value in zip(NUMERIC_FEATURES, model.coef_[0], strict=True)}
 
 
-def load_model(conn: sqlite3.Connection, horizon: int) -> dict | None:
-    """Most recent artifact for this horizon (runs store one artifact per horizon)."""
+def load_model(conn: sqlite3.Connection, horizon: int, *, allow_synthetic: bool = False) -> dict | None:
+    """Most recent usable artifact for this horizon.
+
+    Artifacts trained on synthetic prices, artifacts whose provenance is
+    unknown, and artifacts from older model versions are not served unless the
+    caller explicitly opts in (the test suite does; production does not).
+    """
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id DESC").fetchall():
         artifact = json.loads(row["artifact"])
-        # Older artifacts lack the calibration and band fields this UI relies on.
-        if (
-            artifact.get("horizon") == horizon
-            and artifact.get("version") == MODEL_VERSION
-            and (artifact.get("metrics") or {}).get("n_test")
-        ):
-            return artifact
+        if artifact.get("horizon") != horizon:
+            continue
+        if artifact.get("version") != MODEL_VERSION:
+            continue
+        synthetic_rows = artifact.get("synthetic_rows")
+        if synthetic_rows is None or (synthetic_rows and not allow_synthetic):
+            continue
+        if not (artifact.get("metrics") or {}).get("n_test"):
+            continue
+        return artifact
     return None
 
 
-def latest_models(conn: sqlite3.Connection) -> dict[int, dict]:
+def latest_models(conn: sqlite3.Connection, *, allow_synthetic: bool = False) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id").fetchall():
         artifact = json.loads(row["artifact"])
+        if artifact.get("version") != MODEL_VERSION:
+            continue
+        synthetic_rows = artifact.get("synthetic_rows")
+        if synthetic_rows is None or (synthetic_rows and not allow_synthetic):
+            continue
         out[int(artifact["horizon"])] = artifact
     return out
 

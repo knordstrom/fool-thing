@@ -308,3 +308,12 @@ def test_demo_refuses_to_mix_with_real_recommendations(conn, settings):
         load_demo(conn, settings, count=5)
     # the real row is untouched
     assert conn.execute("SELECT COUNT(*) FROM recommendations").fetchone()[0] == 1
+
+
+def test_demo_does_not_train_or_score(conn, settings):
+    from dataclasses import replace
+
+    stats = load_demo(conn, replace(settings, allow_synthetic_training=False), count=15)
+    assert stats["models"].startswith("skipped")
+    assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0] == 0
