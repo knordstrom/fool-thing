@@ -45,7 +45,13 @@ from . import charts
 
 WEB_DIR = Path(__file__).resolve().parent
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-SYMBOL_RE = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
+SYMBOL_RE = re.compile(r"^[A-Z](?:[A-Z0-9.\-]{0,8}[A-Z0-9])?$")
+_CONTEXT_PATTERNS = (
+    r"\${symbol}\b",
+    r"\b(?:NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*{symbol}\b",
+    r"\(\s*{symbol}\s*\)",
+    r"\bticker(?:\s+symbol)?\s*[:=]?\s*{symbol}\b",
+)
 TEMPLATES = Jinja2Templates(directory=str(WEB_DIR / "templates"))
 TEMPLATES.env.globals.update(app_name=APP_NAME, version=__version__)
 
@@ -255,29 +261,36 @@ def _preflight(conn: sqlite3.Connection, settings: Settings) -> list[dict]:
     ]
 
 
-def _ticker_mentions(conn: sqlite3.Connection, symbol: str, linked_ids: list[int]) -> list[dict]:
+def _mention_pattern(symbol: str) -> re.Pattern[str]:
+    """Case-sensitive ticker matching; short symbols need ticker context.
+
+    "A" and "IT" are ordinary words too, so a one- or two-letter ticker only
+    counts when the text marks it as a ticker ($A, (A), NYSE: A, "ticker A").
+    Longer symbols match as a case-sensitive standalone token.
+    """
+    escaped = re.escape(symbol)
+    if len(symbol) <= 2:
+        return re.compile("|".join(pattern.format(symbol=escaped) for pattern in _CONTEXT_PATTERNS))
+    return re.compile(rf"\b{escaped}\b")
+
+
+def _ticker_mentions(conn: sqlite3.Connection, symbol: str) -> list[dict]:
     """Emails that mention the symbol as a token, not as a substring.
 
-    LIKE narrows the candidate set but is only a prefilter: short symbols such as
-    "A" or "IT" occur inside ordinary words, and wildcards would broaden the
-    match. The pattern is escaped, linked emails are excluded in SQL, and a
-    word-boundary regex decides what actually mentions the ticker.
+    The LIKE prefilter only narrows candidates: short symbols occur inside
+    ordinary words, and case-insensitive matching would turn "A" into the
+    article. Linked emails are excluded in SQL before the cap, so a linked
+    email can never be reclassified as a mention.
     """
-    # SYMBOL_RE already rejects wildcards, so LIKE cannot be broadened here; the
-    # regex below is what decides whether the symbol is actually mentioned.
     pattern = f"%{symbol}%"
-    excluded = ""
-    args: list = [pattern, pattern]
-    if linked_ids:
-        placeholders = ",".join("?" for _ in linked_ids)
-        excluded = f" AND id NOT IN ({placeholders})"
-        args.extend(linked_ids)
     candidates = conn.execute(
-        "SELECT * FROM emails WHERE (subject LIKE ? OR body LIKE ?)"
-        f"{excluded} ORDER BY received_at DESC LIMIT 500",
-        tuple(args),
+        "SELECT * FROM emails e WHERE (e.subject LIKE ? OR e.body LIKE ?)"
+        " AND e.id NOT IN (SELECT r.email_id FROM recommendations r"
+        "                   WHERE r.ticker = ? AND r.email_id IS NOT NULL)"
+        " ORDER BY e.received_at DESC LIMIT 500",
+        (pattern, pattern, symbol),
     ).fetchall()
-    boundary = re.compile(rf"\b{re.escape(symbol)}\b", re.IGNORECASE)
+    boundary = _mention_pattern(symbol)
     matches = []
     for row in candidates:
         haystack = f"{row['subject'] or ''}\n{row['body'] or ''}"
@@ -561,8 +574,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     (symbol,),
                 ).fetchall()
             ]
-            linked_ids = [int(row["id"]) for row in linked]
-            mentions = _ticker_mentions(conn, symbol, linked_ids)
+            mentions = _ticker_mentions(conn, symbol)
             decisions = {row["rec_id"]: dict(row) for row in conn.execute("SELECT * FROM decisions").fetchall()}
             if not calls and not linked and not mentions:
                 return render(request, "missing.html", what=f"history for {symbol}")

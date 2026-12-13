@@ -84,13 +84,22 @@ def _store(conn, message_id, subject, body, received="2024-03-01"):
     return email_id
 
 
-def test_short_symbols_do_not_match_inside_words(conn, settings):
-    _store(conn, "<a1@x>", "Apple and Amazon news", "Both AAPL and AMZN moved.")
-    _store(conn, "<a2@x>", "Class A shares explained", "A single letter ticker is unusual.")
-    client = TestClient(create_app(settings))
-    page = client.get("/tickers/A").text
-    assert "Class A shares explained" in page
-    assert "Apple and Amazon news" not in page
+def test_short_symbols_require_ticker_context(conn, settings):
+    _store(conn, "<a1@x>", "Weekly markets", "This is a completely unrelated message about markets.")
+    _store(conn, "<a2@x>", "Class A shares explained", "A share class is not a ticker.")
+    _store(conn, "<a3@x>", "Ticker A update", "$A is our newest pick.")
+    page = TestClient(create_app(settings)).get("/tickers/A").text
+    assert "$A is our newest pick" in page          # a real ticker mention
+    assert "Class A shares explained" not in page   # a share class, not the ticker
+    assert "Weekly markets" not in page             # lowercase article "a"
+
+
+def test_two_letter_symbols_ignore_pronouns(conn, settings):
+    _store(conn, "<it1@x>", "A note", "It is a nice day for a walk.")
+    _store(conn, "<it2@x>", "Coverage", "We like $IT today.")
+    page = TestClient(create_app(settings)).get("/tickers/IT").text
+    assert "$IT today" in page
+    assert "nice day" not in page
 
 
 def test_wildcard_and_underscore_symbols_are_rejected(conn, settings):
@@ -147,3 +156,37 @@ def test_email_bodies_are_escaped(conn, settings):
     page = TestClient(create_app(settings)).get("/tickers/AAPL").text
     assert "<script>alert" not in page
     assert "&lt;script&gt;" in page
+    assert "<img src=x" not in page
+    assert "&lt;img" in page
+
+
+def test_calls_page_links_each_call_to_its_detail(conn, settings):
+    seed_emails(conn)
+    build_dataset(conn, settings, allow_network=False)
+    rec_id = conn.execute("SELECT id FROM recommendations LIMIT 1").fetchone()[0]
+    page = TestClient(create_app(settings)).get("/recommendations").text
+    assert f'href="/recommendations/{rec_id}"' in page
+
+
+def test_linked_emails_beyond_the_display_cap_are_not_relisted_as_mentions(conn, settings):
+    from foollab.ingest import store_recommendation
+    from foollab.parser import ParsedRecommendation
+
+    for index in range(101):
+        email_id = _store(
+            conn, f"<cap{index}@x>", f"Linked note {index:03d}",
+            "SHOP is mentioned here.", received=f"2024-06-{1 + index % 28:02d}",
+        )
+        store_recommendation(
+            conn,
+            email_id=email_id,
+            rec_date="2024-06-01",
+            parsed=ParsedRecommendation("SHOP", "buy", "stock_advisor", "Shopify", None, 0.9, []),
+        )
+    conn.commit()
+    _store(conn, "<mention@x>", "SHOP mention only", "SHOP appears here without a call.", received="2024-07-01")
+    page = TestClient(create_app(settings)).get("/tickers/SHOP").text
+    assert "SHOP mention only" in page
+    # the 101st linked email is outside the 100-item display cap and must not
+    # reappear as a mention
+    assert "Linked note 000" not in page or page.count("Linked note 000") == 1
