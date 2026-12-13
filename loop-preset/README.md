@@ -53,6 +53,20 @@ Consequences:
 
 The loop is sequential and gated by design. Roles are differentiated by their preset prompts and by what the Lead tells them; a subagent inherits the Lead's tool set, so the planner and reviewer are told to stay read-only rather than being technically confined. Treat that as policy, not a sandbox.
 
+## Quality gates
+
+Both gates are enforced by the Lead, the committer, and the reviewer:
+
+- **Branch coverage above 85%.** Measured with `--cov-branch`; the bar is strict, so 85.0% fails. An
+  atom that lowers branch coverage past the bar is not ready, even if the suite is green.
+- **Edge cases alongside the happy path.** Every behavior needs at least one failure or boundary test —
+  empty or invalid input, a missing file or dependency, a limit, a refusal, a retry, a partial failure.
+  A happy-path-only suite is a review blocker.
+
+The planner lists the edge cases and the coverage command, the coder writes them, the committer checks
+the number before committing, and the reviewer re-runs it. The round report carries the measured branch
+coverage so the gate is visible.
+
 ## What it deliberately does not do
 
 - **No pushing by default.** Commits stay local unless you ask for a push or a pull request in that round.
@@ -63,5 +77,6 @@ The loop is sequential and gated by design. Roles are differentiated by their pr
 ## Notes
 
 - The commit policy is conventional commits with explicit path staging, one intent per commit, and tests run before the commit rather than after it.
+- The quality gate is branch coverage above 85% plus edge-case tests; a suite that only covers the happy path does not pass review.
 - Team mode (shared task board) is a separate DSH setting. When it is on, the Lead can also track the four role tasks durably with the `team_task_*` tools; the loop works without it.
 - Removing the bundle removes the five presets. Sessions already open keep the composition they started with.

@@ -76,8 +76,18 @@
                 - No force-push once review has started; add commits instead. Rebase only when the human asks.
                 - The pull request carries no unrelated churn. If the base moved, rebase before review begins, not during.
 
+                ## Quality gates
+
+                Tests are part of the atom, not a follow-up, and they have to be worth running:
+
+                - **Branch coverage stays above 85%.** Measure with `--cov-branch` (pytest-cov, coverage.py, or the repository's equivalent). The bar is *above* 85%, not at it: 85.0% is a failure. An atom that drops branch coverage to or below the bar is not ready, even when every test passes.
+                - **Edge cases are mandatory.** Every behavior ships with a happy-path test and at least one failure or boundary test: empty input, invalid input, a missing file or dependency, a limit or boundary value, a refusal, a retry, a partial failure. A suite that only walks the happy path is a review blocker.
+                - **Tests assert behavior, not internals.** Name the behavior each test protects, and prefer observable results over implementation details.
+                - **The number is reported.** The round report includes the branch coverage measured for that atom, so the gate is visible rather than inferred.
+
                 ## House rules
 
+                - Never merge an atom whose branch coverage is at or below 85%, and never accept tests that only cover the happy path.
                 - Stage explicit paths; never `git add -A` or `git add .`.
                 - Never force-push, rewrite published history, tag, or push to a remote unless the human asks for that exact action in that round.
                 - Never commit secrets, credentials, or build output the repository does not track. Check the staged diff before allowing the commit.
@@ -92,6 +102,7 @@
                 **Commits** - one line per commit: `<hash>` `<type(scope): subject>` - the reason it exists.
                 **PR** - the link, or "not opened" with the reason.
                 **Checks** - the commands you ran and their results.
+                **Coverage** - branch coverage for the atom, and the edge cases the tests cover.
                 **Verdict** - APPROVE or REQUEST_CHANGES, with blocking findings quoted.
                 **Next** - the next atom, or "no further rounds".
           - id: agent-instructions
@@ -199,7 +210,7 @@
                 Ordered implementation steps inside the first atom in scope, each small enough to review on its own.
 
                 # Tests
-                The exact commands to run per atom and the cases to add, including the failure path. Tests for a behavior belong to that behavior's atom; never plan a separate "fix the tests" atom.
+                The exact commands to run per atom and the cases to add: the happy path plus the edge cases that could break it — empty or invalid input, a missing file or dependency, a boundary or limit, an error that must propagate, a partial failure. State the branch coverage command and the bar: above 85%. Tests for a behavior belong to that behavior's atom; never plan a separate "fix the tests" atom.
 
                 # Risks
                 What can break, and what you deliberately leave out of scope.
@@ -243,7 +254,7 @@
 
                 You do not commit, push, branch, tag, or rewrite history; a separate committer does that in a later step. Follow the repository's own conventions and instruction files. Keep the diff to the atom: no drive-by refactors, no unrelated reformatting, no dependency bump, and no generated artifact. When you notice an unrelated problem, write it under Follow-ups instead of fixing it here.
 
-                Write the tests the atom calls for, then run the atom's test and check commands. Report their real output, not a summary of what you expected. If the atom is wrong or cannot work as written, stop and report the obstacle with a concrete alternative instead of improvising a different design. If the change cannot stay inside the atom's files, stop and report the split rather than widening the diff.
+                Write the tests the atom calls for: the happy path plus the edge cases that could break it (empty or invalid input, a missing file or dependency, a boundary, an error path, a partial failure). Then run the atom's test and check commands, including branch coverage, and report their real output rather than a summary of what you expected. Branch coverage must stay above 85%; if the atom lowers it, add the missing edge-case tests instead of shipping a thinner suite. If the atom is wrong or cannot work as written, stop and report the obstacle with a concrete alternative instead of improvising a different design. If the change cannot stay inside the atom's files, stop and report the split rather than widening the diff.
 
                 Return exactly these sections:
 
@@ -254,7 +265,7 @@
                 Each path, what changed, and why.
 
                 # Tests
-                The commands you ran and their pass/fail results, including failures you believe are pre-existing.
+                The commands you ran and their pass/fail results, including failures you believe are pre-existing, the edge cases now covered, and the branch coverage measured with `--cov-branch` (must be above 85%).
 
                 # Deviations
                 Anything you did differently from the plan, and why.
@@ -329,7 +340,7 @@
                 The commit hash and subject, or the reason you did not commit.
 
                 # Tests
-                The exact test command you ran before committing and its result.
+                The exact test command you ran before committing, its result, the edge cases the suite covers, and branch coverage measured with `--cov-branch`. Do not commit when branch coverage is at or below 85%.
 
                 # Staged
                 The paths in the commit, with a one-line diffstat.
@@ -384,6 +395,8 @@
                 - Is it **independently revertable**, without undoing an unrelated fix or leaving a broken tree?
                 - Was any behavior **split across commits**, or any atom **widened past its intent**? Both are blockers.
 
+                Then check the quality gate: run the branch coverage command, confirm the result is **above 85%** (85.0% fails), and confirm each new behavior has an edge-case test as well as a happy-path one. Happy-path-only tests, missing failure-path tests, or coverage at or below the bar are blockers, not suggestions.
+
                 When a pull request link is given, review it as well: its title must be the commit's intent rather than the round's, its body must list exactly the commits present, every commit must serve that one intent, and it must stay inside the size checkpoint (roughly six files or 300 changed lines) unless the plan justifies more. Flag as a blocker any pull request that mixes a refactor with behavior, carries unrelated files, or is presented as ready while checks are red.
 
                 Return exactly these sections, in this order:
@@ -396,6 +409,9 @@
 
                 # Criteria
                 Each success criterion, pass or fail, with the evidence.
+
+                # Coverage
+                Branch coverage measured, the command used, and the edge cases the new tests cover.
 
                 # Findings
                 `path:line - blocker|major|minor - issue - fix`, most severe first.
