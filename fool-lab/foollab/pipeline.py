@@ -34,6 +34,7 @@ STEPS: list[tuple[str, str, str]] = [
     ("build", "Build features", "Trailing features, forward labels, prediction resolution"),
     ("train", "Train models", "Purged walk-forward logistic model per horizon"),
     ("rank", "Score open calls", "Rank open calls and freeze their predictions"),
+    ("demo", "Load demo data", "Replace demo rows with a fresh synthetic dataset (never trains a model)"),
 ]
 STEP_IDS = [step for step, _, _ in STEPS]
 # The weekly job is one recorded run that executes the safe sequence in order.
@@ -158,6 +159,16 @@ def _dispatch(step: str, settings: Settings) -> dict:
                 "scored": sum(1 for item in result["items"] if item["probability"] is not None),
                 "model": result["model"]["available"],
             }
+    if step == "demo":
+        from .demo import load_demo
+
+        with session(settings.db_path) as conn:
+            stats = load_demo(conn, settings)
+        return {
+            "recommendations": stats["recommendations"],
+            "open_calls": stats["open_calls"],
+            "models": stats["models"],
+        }
     raise ValueError(f"unknown step {step!r}")
 
 

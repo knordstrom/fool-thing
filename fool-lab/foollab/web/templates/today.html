@@ -108,9 +108,15 @@
   <aside class="rail">
     <section class="card">
       <div class="card-head"><h2>Pipeline</h2>
-        <form method="post" action="/pipeline/run/all">
-          <button class="btn primary small" type="submit" {{ 'disabled' if pipeline.busy }}>Run weekly</button>
-        </form>
+        <div class="button-row">
+          <form method="post" action="/pipeline/run/demo">
+            <button class="btn small" type="submit" {{ 'disabled' if pipeline.busy }}
+                    title="Replace the demo rows with a fresh synthetic dataset; no model is trained">Load demo</button>
+          </form>
+          <form method="post" action="/pipeline/run/all">
+            <button class="btn primary small" type="submit" {{ 'disabled' if pipeline.busy }}>Run weekly</button>
+          </form>
+        </div>
       </div>
       <ul class="steps">
         {% for step in pipeline.steps %}

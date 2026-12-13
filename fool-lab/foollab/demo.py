@@ -75,7 +75,9 @@ def _clear_previous_demo(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM emails WHERE source = 'demo'")
     conn.execute("DELETE FROM prices WHERE source = 'synthetic'")
     conn.execute("DELETE FROM runs")
-    conn.execute("DELETE FROM pipeline_runs")
+    # Never remove the row of a run that is in flight: when the demo is launched
+    # from the pipeline, its own "running" record must survive cleanup.
+    conn.execute("DELETE FROM pipeline_runs WHERE status <> 'running'")
     conn.commit()
 
 

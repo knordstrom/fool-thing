@@ -32,9 +32,9 @@ def test_weekly_runs_every_step_and_records_it(monkeypatch, conn, settings):
     with session(settings.db_path) as fresh:
         state = status(fresh)
     for step in STEP_IDS:
-        last = next(item["last"] for item in state["steps"] if item["id"] == step)
-        if step == "sync":
+        if step in {"sync", "demo"}:  # sync is skipped without IMAP; demo is manual
             continue
+        last = next(item["last"] for item in state["steps"] if item["id"] == step)
         assert last["status"] == "ok", (step, last)
 
 
