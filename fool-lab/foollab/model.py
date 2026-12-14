@@ -309,37 +309,47 @@ def _coefficients(pipeline: Pipeline) -> dict[str, float]:
     return {name: float(value) for name, value in zip(NUMERIC_FEATURES, model.coef_[0], strict=True)}
 
 
-def load_model(conn: sqlite3.Connection, horizon: int, *, allow_synthetic: bool = False) -> dict | None:
-    """Most recent usable artifact for this horizon.
+def provenance(artifact: dict) -> str:
+    """Where the training rows came from: actual, synthetic, unknown, or legacy.
 
-    Artifacts from older model versions, or whose provenance is unknown, are
-    never served. Artifacts that record synthetic training rows are also hidden,
-    unless the caller explicitly opts in (the test suite does; production does
-    not set that flag).
+    `legacy` artifacts predate provenance tracking and cannot be verified;
+    `unknown` is a current-version artifact whose provenance was not recorded.
+    Neither is silently treated as actual.
+    """
+    if artifact.get("version") != MODEL_VERSION:
+        return "legacy"
+    synthetic_rows = artifact.get("synthetic_rows")
+    if synthetic_rows is None:
+        return "unknown"
+    return "synthetic" if int(synthetic_rows) > 0 else "actual"
+
+
+def load_model(conn: sqlite3.Connection, horizon: int, *, allow_synthetic: bool = True) -> dict | None:
+    """Most recent scored artifact for this horizon, whatever its provenance.
+
+    Synthetic and legacy artifacts are returned so the interface can show them;
+    every page labels where the training rows came from. Pass
+    `allow_synthetic=False` from a caller that must not score with them.
     """
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id DESC").fetchall():
         artifact = json.loads(row["artifact"])
         if artifact.get("horizon") != horizon:
             continue
-        if artifact.get("version") != MODEL_VERSION:
-            continue
-        synthetic_rows = artifact.get("synthetic_rows")
-        if synthetic_rows is None or (synthetic_rows and not allow_synthetic):
-            continue
         if not (artifact.get("metrics") or {}).get("n_test"):
+            continue
+        if provenance(artifact) == "synthetic" and not allow_synthetic:
             continue
         return artifact
     return None
 
 
-def latest_models(conn: sqlite3.Connection, *, allow_synthetic: bool = False) -> dict[int, dict]:
+def latest_models(conn: sqlite3.Connection, *, allow_synthetic: bool = True) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for row in conn.execute("SELECT artifact FROM runs WHERE kind = 'model' ORDER BY id").fetchall():
         artifact = json.loads(row["artifact"])
-        if artifact.get("version") != MODEL_VERSION:
+        if not (artifact.get("metrics") or {}).get("n_test"):
             continue
-        synthetic_rows = artifact.get("synthetic_rows")
-        if synthetic_rows is None or (synthetic_rows and not allow_synthetic):
+        if provenance(artifact) == "synthetic" and not allow_synthetic:
             continue
         out[int(artifact["horizon"])] = artifact
     return out

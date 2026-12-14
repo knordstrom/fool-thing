@@ -124,6 +124,13 @@
           Base rate in those bands: {{ shadow.base_rate | pct(0) }}. Brier {{ '%.3f' % shadow.brier if shadow.brier is not none else '—' }}.
         {% endif %}
       </p>
+      {% if shadow.synthetic_predictions %}
+        <p class="hint warn">{{ shadow.synthetic_predictions }} of these prediction(s) came from a synthetic-trained model and are not evidence.</p>
+      {% endif %}
+      {% if shadow.legacy_predictions %}
+        <p class="hint warn">{{ shadow.legacy_predictions }} prediction(s) came from a legacy model whose training data
+          cannot be verified.</p>
+      {% endif %}
       <p class="hint"><a href="/model">Model report →</a></p>
     </section>
 

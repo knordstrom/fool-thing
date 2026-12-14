@@ -33,7 +33,9 @@
   <aside class="card">
     <h2>Why this score</h2>
     {% if probability is not none %}
-      <p><span class="hero-small">{{ probability | pct(0) }}</span> <span class="muted">model score, directional</span></p>
+      <p><span class="hero-small">{{ probability | pct(0) }}</span> <span class="muted">model score, directional</span>
+        {% if provenance == 'synthetic' %}<span class="chip warn">synthetic-model score</span>
+        {% elif provenance in ('legacy', 'unknown') %}<span class="chip warn">unverified model</span>{% endif %}</p>
       {{ waterfall_svg | safe }}
       <p class="hint">Bars are contributions to the logit in standardised units.</p>
     {% else %}

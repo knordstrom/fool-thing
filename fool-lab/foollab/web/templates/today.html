@@ -26,6 +26,12 @@
   {% endif %}
   {% if not ranking.model.available %}
     <span class="chip warn">no model for {{ summary.horizon }}d</span>
+  {% elif ranking.model.provenance == 'synthetic' %}
+    <span class="chip warn">synthetic model — demo scores</span>
+  {% elif ranking.model.provenance in ('legacy', 'unknown') %}
+    <span class="chip warn">unverified model — trade with care</span>
+  {% else %}
+    <span class="chip ok">actual-data model</span>
   {% endif %}
 </div>
 

@@ -339,7 +339,7 @@ def test_demo_trains_only_on_real_prices(conn, settings, demo_prices):
     assert "train" not in steps  # the demo does not seed a fake training row
 
 
-def test_scorecard_ignores_predictions_from_unusable_models(conn):
+def test_scorecard_labels_synthetic_and_legacy_predictions(conn):
     import json
 
     rec_id = conn.execute("SELECT id FROM recommendations LIMIT 1").fetchone()
@@ -360,8 +360,10 @@ def test_scorecard_ignores_predictions_from_unusable_models(conn):
     )
     conn.commit()
 
-    assert scorecard(conn, 252)["n_resolved"] == 6            # only the historical run
-    assert scorecard(conn, 252, allow_synthetic=True)["n_resolved"] == 7
+    all_rows = scorecard(conn, 252)
+    assert all_rows["n_resolved"] == 7                       # historical + synthetic
+    assert all_rows["synthetic_predictions"] == 1
+    assert scorecard(conn, 252, allow_synthetic=False)["n_resolved"] == 6
 
 
 def test_demo_fails_loudly_when_real_prices_are_unavailable(conn, settings, monkeypatch):

@@ -16,6 +16,23 @@
   </form>
 </div>
 
+{% if artifact %}
+  {% if provenance == 'synthetic' %}
+  <div class="banner warn"><strong>Synthetic training data.</strong> This model was fitted on synthetic prices
+    ({{ artifact.synthetic_rows }} synthetic rows), so every number below is a demo of the machinery, not evidence
+    about the Motley Fool. Rebuild with actual market history before trusting it.</div>
+  {% elif provenance == 'legacy' %}
+  <div class="banner warn"><strong>Legacy model.</strong> This model predates provenance tracking, so its training data
+    cannot be verified. Treat its scores as unverified.</div>
+  {% elif provenance == 'unknown' %}
+  <div class="banner warn"><strong>Provenance unknown.</strong> This model did not record where its training rows came
+    from. Treat its scores as unverified.</div>
+  {% else %}
+  <div class="banner ok"><strong>Actual market data.</strong> Every labelled row behind this model is real historical
+    price data.</div>
+  {% endif %}
+{% endif %}
+
 {% if not artifact %}
 <div class="banner">
   <strong>No usable model for {{ horizon }} days.</strong>
@@ -24,19 +41,19 @@
 </div>
 {% else %}
 <div class="stat-row">
-  <div class="stat"><span>{{ artifact.metrics.auc | pct(0) if artifact.metrics.auc is not none else '—' }}</span><label>AUC</label></div>
-  <div class="stat"><span>{{ artifact.metrics.accuracy | pct(0) if artifact.metrics.accuracy is not none else '—' }}</span><label>accuracy</label></div>
-  <div class="stat"><span>{{ '%.3f' % artifact.metrics.brier if artifact.metrics.brier is not none else '—' }}</span><label>Brier</label></div>
-  <div class="stat"><span>{{ artifact.metrics.mean_prediction | pct(0) if artifact.metrics.get('mean_prediction') is not none else '—' }}</span><label>mean prediction</label></div>
-  <div class="stat"><span>{{ artifact.metrics.base_rate_test | pct(0) if artifact.metrics.get('base_rate_test') is not none else '—' }}</span><label>test base rate</label></div>
-  <div class="stat"><span>{{ artifact.metrics.n_test }}</span><label>out-of-sample rows</label></div>
+  <div class="stat"><span>{{ metrics.get('auc') | pct(0) if metrics.get('auc') is not none else '—' }}</span><label>AUC</label></div>
+  <div class="stat"><span>{{ metrics.get('accuracy') | pct(0) if metrics.get('accuracy') is not none else '—' }}</span><label>accuracy</label></div>
+  <div class="stat"><span>{{ '%.3f' % metrics.get('brier') if metrics.get('brier') is not none else '—' }}</span><label>Brier</label></div>
+  <div class="stat"><span>{{ metrics.get('mean_prediction') | pct(0) if metrics.get('mean_prediction') is not none else '—' }}</span><label>mean prediction</label></div>
+  <div class="stat"><span>{{ metrics.get('base_rate_test') | pct(0) if metrics.get('base_rate_test') is not none else '—' }}</span><label>test base rate</label></div>
+  <div class="stat"><span>{{ metrics.get('n_test') }}</span><label>out-of-sample rows</label></div>
 </div>
 
 <div class="grid">
   <section class="card">
     <h2>Walk-forward folds</h2>
     {{ fold_svg | safe }}
-    <p class="hint">{{ artifact.metrics.folds }} scored fold(s). {{ artifact.metrics.purge }}.</p>
+    <p class="hint">{{ metrics.get('folds') }} scored fold(s). {{ metrics.get('purge') }}.</p>
   </section>
   <section class="card">
     <h2>Calibration</h2>
@@ -87,6 +104,10 @@
       {% endif %}
     </p>
     {% endif %}
+    {% if shadow.synthetic_predictions %}
+      <p class="hint warn">{{ shadow.synthetic_predictions }} frozen prediction(s) came from a synthetic-trained model and
+        are labelled below; they are not evidence.</p>
+    {% endif %}
     {% if shadow.n_resolved == 0 %}
       <p class="empty">No frozen prediction has resolved yet. This is the honest scorecard; it fills in as horizons close.</p>
     {% endif %}
@@ -97,12 +118,17 @@
 <section class="card">
   <h2>By model version</h2>
   <table class="tight">
-    <thead><tr><th>Run</th><th>Version</th><th>Trained through</th><th>Predictions</th><th>Resolved</th><th>Hit rate</th><th>Mean alpha</th></tr></thead>
+    <thead><tr><th>Run</th><th>Version</th><th>Data</th><th>Trained through</th><th>Predictions</th><th>Resolved</th><th>Hit rate</th><th>Mean alpha</th></tr></thead>
     <tbody>
     {% for row in shadow.by_model %}
       <tr>
         <td>{{ row.model_run_id }}</td>
         <td>v{{ row.version }}</td>
+        <td>
+          {% if row.provenance == 'synthetic' %}<span class="badge warn">synthetic</span>
+          {% elif row.provenance in ('legacy', 'unknown') %}<span class="badge warn">unverified</span>
+          {% else %}<span class="badge ok">actual</span>{% endif %}
+        </td>
         <td>{{ row.trained_until or '—' }}</td>
         <td class="num">{{ row.n }}</td>
         <td class="num">{{ row.resolved }}</td>
