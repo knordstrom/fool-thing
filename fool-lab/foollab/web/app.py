@@ -37,7 +37,7 @@ from ..db import session
 from ..ingest.csv_import import import_csv_text
 from ..ingest.mbox_import import ingest_mbox
 from ..market.store import get_bars
-from ..model import MODEL_VERSION, latest_models, load_model, predict
+from ..model import latest_models, load_model, predict, provenance
 from ..pipeline import STEP_IDS, PipelineBusy, start_step
 from ..pipeline import status as pipeline_status
 from ..ranking import FEATURE_LABELS, rank
@@ -147,29 +147,9 @@ def _imap_ready(conn: sqlite3.Connection, settings: Settings) -> bool:
 
 
 def _usable_prediction_count(conn: sqlite3.Connection, settings: Settings, *, resolved: bool) -> int:
-    """Count predictions made by model artifacts this installation would serve."""
-    run_ids = []
-    for row in conn.execute("SELECT id, artifact FROM runs WHERE kind = 'model'").fetchall():
-        try:
-            artifact = json.loads(row["artifact"] or "{}")
-        except json.JSONDecodeError:
-            continue
-        if artifact.get("version") != MODEL_VERSION:
-            continue
-        synthetic_rows = artifact.get("synthetic_rows")
-        if synthetic_rows is None or (synthetic_rows and not settings.allow_synthetic_training):
-            continue
-        run_ids.append(int(row["id"]))
-    if not run_ids:
-        return 0
-    placeholders = ",".join("?" for _ in run_ids)
-    clause = " AND resolved_at IS NOT NULL" if resolved else ""
-    return int(
-        conn.execute(
-            f"SELECT COUNT(*) FROM predictions WHERE model_run_id IN ({placeholders}){clause}",
-            tuple(run_ids),
-        ).fetchone()[0]
-    )
+    """Count predictions, whatever model produced them; provenance is labelled in the UI."""
+    clause = " WHERE resolved_at IS NOT NULL" if resolved else ""
+    return int(conn.execute(f"SELECT COUNT(*) FROM predictions{clause}").fetchone()[0])
 
 
 def _summary(conn: sqlite3.Connection, settings: Settings) -> dict:
@@ -386,8 +366,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session(settings.db_path) as conn:
             panel = load_panel(conn, horizon)
             flags = _data_flags(conn, settings)
-            shadow = scorecard(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
-            models = latest_models(conn, allow_synthetic=settings.allow_synthetic_training)
+            shadow = scorecard(conn, horizon)
+            models = latest_models(conn)
         if action:
             panel = [row for row in panel if row.get("action") == action]
         if service:
@@ -443,18 +423,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def model_page(request: Request, horizon: int | None = None) -> HTMLResponse:
         horizon = horizon or settings.default_horizon
         with session(settings.db_path) as conn:
-            models = latest_models(conn, allow_synthetic=settings.allow_synthetic_training)
-            shadow = scorecard(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
-            artifact = load_model(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
+            models = latest_models(conn)
+            shadow = scorecard(conn, horizon)
+            artifact = load_model(conn, horizon)
             flags = _data_flags(conn, settings)
+        metrics = (artifact or {}).get("metrics") or {}
+        provenance_label = provenance(artifact) if artifact else None
         folds = []
         coefficients = []
         if artifact:
-            folds = (artifact.get("metrics") or {}).get("fold_details") or []
+            folds = metrics.get("fold_details") or []
             coefficients = sorted(
                 (
                     {"feature": name, "label": FEATURE_LABELS.get(name, name), "value": value}
-                    for name, value in artifact["coefficients"].items()
+                    for name, value in (artifact.get("coefficients") or {}).items()
                     if value
                 ),
                 key=lambda item: -abs(item["value"]),
@@ -462,6 +444,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return render(
             request,
             "model.html",
+            metrics=metrics,
+            provenance=provenance_label,
             horizon=horizon,
             horizons=settings.horizons,
             models=models,
@@ -720,11 +704,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             flags = _data_flags(conn, settings)
             decisions_row = _decision(conn, rec_id)
             comparables = nearest_calls(conn, rec_id, horizon=settings.default_horizon, k=5, same_service=True)
-            artifact = load_model(conn, settings.default_horizon, allow_synthetic=settings.allow_synthetic_training)
+            artifact = load_model(conn, settings.default_horizon)
+            provenance_label = provenance(artifact) if artifact else None
             contributions = []
             probability = None
             if artifact and item["features"]:
-                probability, raw = predict(artifact, item["features"])
+                try:
+                    probability, raw = predict(artifact, item["features"])
+                except (KeyError, TypeError, ValueError):
+                    probability, raw = None, []
                 contributions = [
                     {
                         "label": FEATURE_LABELS.get(entry["feature"], entry["feature"]),
@@ -750,6 +738,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             comparables=comparables,
             contributions=contributions,
             probability=probability,
+            provenance=provenance_label,
             waterfall_svg=charts.waterfall(contributions),
             timeline_svg=charts.price_timeline(bars, entry_date, benchmark=benchmark),
         )
@@ -877,7 +866,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/shadowbook")
     def api_shadowbook(horizon: int | None = None) -> JSONResponse:
         with session(settings.db_path) as conn:
-            result = scorecard(conn, horizon or settings.default_horizon, allow_synthetic=settings.allow_synthetic_training)
+            result = scorecard(conn, horizon or settings.default_horizon)
         result.pop("recent", None)
         return JSONResponse(result)
 

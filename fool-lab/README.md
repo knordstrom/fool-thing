@@ -171,14 +171,15 @@ like any other step.
   Recommendations without usable prices keep a row with an `unpriceable` status and are counted.
 - **Small samples fail loudly.** Under `FOOL_LAB_MIN_LABELS_FOR_ANALYSIS` (20) the verdict is
   "insufficient"; under `FOOL_LAB_MIN_LABELS_FOR_MODEL` (60) training refuses.
-- **Synthetic prices never train a model.** `train()` derives provenance from the stored price rows in
-  each holding window, not from a flag that could be edited: if the stock or the benchmark has synthetic
-  bars there, the row is refused, and rows with no prices are refused too. Models trained on synthetic
-  prices are never served — artifacts record their own provenance, `load_model` hides synthetic or
-  unknown ones, the model version was bumped to retire older artifacts, and frozen predictions from a
-  retired model are excluded from the shadow book and the counts. The demo therefore shows the
-  interface but fits nothing, and its ranking shows no scores. `FOOL_LAB_ALLOW_SYNTHETIC_TRAINING` is a
-  test-only convention: setting it lets synthetic artifacts load, which production must not do.
+- **Synthetic prices never train a model by default.** `train()` derives provenance from the stored price
+  rows in each holding window (stock and benchmark), not from a flag that could be edited: synthetic or
+  missing prices refuse the row. `FOOL_LAB_ALLOW_SYNTHETIC_TRAINING` is the explicit test/demo escape
+  hatch.
+- **Every model says where its rows came from.** Artifacts record `synthetic_rows`; the Model screen
+  shows a banner and a badge for actual, synthetic, legacy, or unknown provenance, and Today, Calls, and
+  Outcomes tag scores that came from a synthetic or unverified model. Synthetic scores are presented as
+  a demo of the machinery, never as evidence about the Motley Fool; older artifacts are shown as legacy
+  rather than silently emptying the screen.
 
 ## Reading the output
 

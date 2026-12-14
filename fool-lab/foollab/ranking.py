@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 
 from .config import Settings
 from .dataset import load_panel
-from .model import load_model, predict
+from .model import load_model, predict, provenance
 
 FEATURE_LABELS = {
     "ret_1m": "1-month momentum",
@@ -102,7 +102,7 @@ def rank(
     actions: tuple[str, ...] = ("buy", "add"),
 ) -> dict:
     horizon = horizon or settings.default_horizon
-    model = load_model(conn, horizon, allow_synthetic=settings.allow_synthetic_training)
+    model = load_model(conn, horizon)
     panel = load_panel(conn, horizon)
     open_rows = [row for row in panel if row.get("beat") is None and row.get("action") in actions]
     bands = (model or {}).get("alpha_bands") or []
@@ -136,8 +136,13 @@ def rank(
         reasons = []
         band = None
         if model:
-            probability, contributions = predict(model, row["features"])
-            band = _nearest_band(probability, bands)
+            try:
+                probability, contributions = predict(model, row["features"])
+            except (KeyError, TypeError, ValueError):
+                # A legacy or partially written artifact cannot score this row;
+                # the interface still shows the model and its provenance.
+                probability, contributions = None, []
+            band = _nearest_band(probability, bands) if probability is not None else None
             for contribution in contributions[:3]:
                 label = FEATURE_LABELS.get(contribution["feature"], contribution["feature"])
                 direction = "supports" if contribution["contribution"] > 0 else "argues against"
@@ -186,6 +191,8 @@ def rank(
         "horizon": horizon,
         "model": {
             "available": model is not None,
+            "provenance": provenance(model) if model else None,
+            "synthetic_rows": (model or {}).get("synthetic_rows"),
             "metrics": model["metrics"] if model else None,
             "trained_until": model["trained_until"] if model else None,
             "base_rate": model["base_rate"] if model else None,

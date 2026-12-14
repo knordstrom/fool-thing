@@ -15,7 +15,7 @@ import json
 import sqlite3
 from statistics import mean
 
-from .model import MODEL_VERSION
+from .model import provenance
 
 BANDS = 5
 
@@ -45,26 +45,20 @@ def _bands(pairs: list[tuple[float, float]]) -> list[dict]:
     return out
 
 
-def _usable_artifact(artifact: dict, allow_synthetic: bool) -> bool:
-    if artifact.get("version") != MODEL_VERSION:
-        return False
-    synthetic_rows = artifact.get("synthetic_rows")
-    if synthetic_rows is None:
-        return False
-    return bool(synthetic_rows == 0 or allow_synthetic)
+def _include_artifact(artifact: dict, allow_synthetic: bool) -> bool:
+    return allow_synthetic or provenance(artifact) != "synthetic"
 
 
 def scorecard(
     conn: sqlite3.Connection,
     horizon: int | None = None,
     *,
-    allow_synthetic: bool = False,
+    allow_synthetic: bool = True,
 ) -> dict:
     """Frozen predictions, their resolved outcomes, and the decision comparison.
 
-    Predictions made by an unusable model — an older version, unknown
-    provenance, or synthetic training rows the caller did not opt into — are
-    excluded, so a retired model cannot keep estimating on the page.
+    Predictions from synthetic-trained and legacy models are included and
+    labelled with their provenance; they are not evidence, and the page says so.
     """
     where = "WHERE p.horizon_days = ?" if horizon else ""
     args: tuple = (horizon,) if horizon else ()
@@ -86,10 +80,11 @@ def scorecard(
             artifact = json.loads(row.pop("model_artifact") or "{}")
         except json.JSONDecodeError:
             continue
-        if not _usable_artifact(artifact, allow_synthetic):
+        if not _include_artifact(artifact, allow_synthetic):
             continue
         row["model_version"] = artifact.get("version")
         row["trained_until"] = artifact.get("trained_until")
+        row["provenance"] = provenance(artifact)
         rows.append(row)
 
     resolved = [row for row in rows if row.get("outcome_alpha") is not None]
@@ -108,6 +103,7 @@ def scorecard(
             {
                 "model_run_id": int(row["model_run_id"]),
                 "version": row["model_version"],
+                "provenance": row["provenance"],
                 "trained_until": row["trained_until"],
                 "created_at": row["model_created_at"],
                 "n": 0,
@@ -157,6 +153,10 @@ def scorecard(
     return {
         "horizon": horizon,
         "n_predictions": len(rows),
+        "synthetic_predictions": sum(1 for row in rows if row["provenance"] == "synthetic"),
+        "legacy_predictions": sum(
+            1 for row in rows if row["provenance"] in {"legacy", "unknown"}
+        ),
         "n_resolved": len(resolved),
         "hit_rate": (hits / len(pairs)) if pairs else None,
         "base_rate": mean(base_rates) if base_rates else None,

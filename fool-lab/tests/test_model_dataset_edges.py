@@ -25,6 +25,7 @@ from foollab.model import (
     latest_models,
     load_model,
     predict,
+    provenance,
     train,
 )
 from foollab.parser import Evidence, ParsedRecommendation
@@ -130,13 +131,24 @@ def test_metrics_and_bands_edge_cases():
     assert _alpha_bands([], {"probs": np.array([]), "mask": np.array([], dtype=bool)}) == []
 
 
-def test_load_model_rejects_old_versions_and_unscored_artifacts(conn):
+def test_legacy_artifacts_load_but_unscored_ones_do_not(conn):
     import json
 
     conn.execute(
         "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model','now','{}','{}',?)",
         (json.dumps({"version": MODEL_VERSION - 1, "horizon": 252, "metrics": {"n_test": 5}}),),
     )
+    conn.execute(
+        "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model','now','{}','{}',?)",
+        (json.dumps({"version": MODEL_VERSION, "horizon": 252, "metrics": {"n_test": 0}}),),
+    )
+    conn.commit()
+    legacy = load_model(conn, 252)
+    assert legacy is not None and provenance(legacy) == "legacy"
+    assert latest_models(conn)[252] == legacy
+
+    # An artifact with no scored folds is not usable, whatever its version.
+    conn.execute("DELETE FROM runs")
     conn.execute(
         "INSERT INTO runs(kind, created_at, params, metrics, artifact) VALUES('model','now','{}','{}',?)",
         (json.dumps({"version": MODEL_VERSION, "horizon": 252, "metrics": {"n_test": 0}}),),
@@ -271,16 +283,17 @@ def test_historical_prices_produce_a_servable_model(conn, settings):
     assert load_model(conn, 252) is not None
 
 
-def test_synthetic_trained_artifacts_are_not_served_by_default(conn, settings):
+def test_synthetic_models_are_served_with_provenance_and_can_be_hidden(conn, settings):
     seed(conn, count=70)
     build_dataset(conn, settings, allow_network=False)
     trained = train(conn, settings, 252, minimum=10)  # fixture opts in
     assert trained.ok
-    assert load_model(conn, 252) is None
-    assert load_model(conn, 252, allow_synthetic=True) is not None
+    artifact = load_model(conn, 252)
+    assert artifact is not None and provenance(artifact) == "synthetic"
+    assert load_model(conn, 252, allow_synthetic=False) is None
 
 
-def test_unknown_provenance_is_never_served_even_with_the_opt_in(conn):
+def test_unknown_provenance_is_served_as_unverified(conn):
     import json
 
     conn.execute(
@@ -288,5 +301,6 @@ def test_unknown_provenance_is_never_served_even_with_the_opt_in(conn):
         (json.dumps({"version": MODEL_VERSION, "horizon": 252, "metrics": {"n_test": 5}}),),
     )
     conn.commit()
-    assert load_model(conn, 252) is None
-    assert load_model(conn, 252, allow_synthetic=True) is None
+    artifact = load_model(conn, 252)
+    assert artifact is not None and provenance(artifact) == "unknown"
+    assert load_model(conn, 252, allow_synthetic=False) is not None
