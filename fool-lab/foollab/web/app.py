@@ -15,6 +15,7 @@ through CSS variables. Every chart is paired with its numbers in a table.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from datetime import date, datetime, timedelta
@@ -41,6 +42,16 @@ from ..pipeline import STEP_IDS, PipelineBusy, start_step
 from ..pipeline import status as pipeline_status
 from ..ranking import FEATURE_LABELS, rank
 from ..shadowbook import scorecard
+from ..vault import (
+    ImapCredentials,
+    VaultError,
+    delete_imap,
+    describe,
+    get_imap,
+    put_imap,
+    resolve_imap,
+    validate,
+)
 from . import charts
 
 WEB_DIR = Path(__file__).resolve().parent
@@ -125,6 +136,14 @@ def summarize_cached(conn: sqlite3.Connection, settings: Settings, horizon: int)
         _SUMMARY_CACHE.clear()
     _SUMMARY_CACHE[key] = result
     return result
+
+
+def _imap_ready(conn: sqlite3.Connection, settings: Settings) -> bool:
+    """Configured, and the vault decrypts; a broken key must not break the page."""
+    try:
+        return resolve_imap(conn, settings) is not None
+    except VaultError:
+        return False
 
 
 def _usable_prediction_count(conn: sqlite3.Connection, settings: Settings, *, resolved: bool) -> int:
@@ -239,7 +258,7 @@ def _preflight(conn: sqlite3.Connection, settings: Settings) -> list[dict]:
             "label": "new emails",
             "value": emails_after,
             "detail": "since the last successful sync" if last_sync else "no sync has run yet",
-            "tone": "warn" if not last_sync and settings.imap_configured else "ok",
+            "tone": "warn" if not last_sync and not _imap_ready(conn, settings) else "ok",
         },
         {
             "label": "unpriceable calls",
@@ -476,9 +495,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             schedule_line = (
                 f'0 7 * * * cd {Path.cwd()} && ./scripts/weekly.sh'
             )
+            imap_ready = _imap_ready(conn, settings)
         return render(
             request,
             "pipeline.html",
+            imap_configured=imap_ready,
             pipeline=pipeline,
             flags=flags,
             summary=summary,
@@ -521,6 +542,72 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def api_pipeline_status() -> JSONResponse:
         with session(settings.db_path) as conn:
             return JSONResponse(pipeline_status(conn))
+
+    # ---------- vault ----------
+    @app.get("/vault", response_class=HTMLResponse)
+    def vault_page(request: Request, msg: str | None = None) -> HTMLResponse:
+        with session(settings.db_path) as conn:
+            try:
+                info = describe(conn, settings)
+                ready = resolve_imap(conn, settings) is not None
+            except VaultError as exc:
+                info, ready, msg = None, False, str(exc)
+            key_env = "environment" if os.environ.get("FOOL_LAB_VAULT_KEY") else None
+        return render(
+            request,
+            "vault.html",
+            info=info,
+            ready=ready,
+            msg=msg,
+            key_env=key_env,
+            key_path=str(settings.data_dir / "vault.key"),
+        )
+
+    @app.post("/vault/imap")
+    async def vault_save(request: Request) -> RedirectResponse:
+        _require_same_origin(request)
+        form = await request.form()
+        host = str(form.get("host") or "").strip()
+        user = str(form.get("user") or "").strip()
+        password = str(form.get("password") or "")
+        folder = str(form.get("folder") or "INBOX").strip() or "INBOX"
+        search = str(form.get("search") or 'FROM "fool.com"').strip() or 'FROM "fool.com"'
+        ssl_on = bool(form.get("ssl"))
+        try:
+            port = int(str(form.get("port") or "993"))
+        except ValueError:
+            return RedirectResponse(url=f"/vault?msg={quote('port must be a number')}", status_code=303)
+
+        with session(settings.db_path) as conn:
+            try:
+                if not password:
+                    # Only decrypt the old secret when the new one is blank; a
+                    # rotated key must not block a fresh password from overwriting.
+                    existing = get_imap(conn, settings)
+                    if existing is not None:
+                        password = existing.password
+                    else:
+                        raise VaultError("password is required")
+                validate(host, port, user, password)
+                put_imap(
+                    conn,
+                    settings,
+                    ImapCredentials(
+                        host=host, port=port, user=user, password=password,
+                        folder=folder, search=search, ssl=ssl_on,
+                    ),
+                )
+            except VaultError as exc:
+                return RedirectResponse(url=f"/vault?msg={quote(str(exc))}", status_code=303)
+        return RedirectResponse(url=f"/vault?msg={quote('IMAP credentials saved')}", status_code=303)
+
+    @app.post("/vault/imap/delete")
+    def vault_delete(request: Request) -> RedirectResponse:
+        _require_same_origin(request)
+        with session(settings.db_path) as conn:
+            removed = delete_imap(conn)
+        message = "vault credentials removed" if removed else "nothing stored in the vault"
+        return RedirectResponse(url=f"/vault?msg={quote(message)}", status_code=303)
 
     # ---------- recommendations ----------
     @app.get("/recommendations", response_class=HTMLResponse)

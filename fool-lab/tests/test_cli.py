@@ -135,3 +135,26 @@ def test_sync_since_rejects_a_future_date(cli_env, monkeypatch, capsys):
 def test_sync_since_rejects_a_malformed_date(cli_env):
     with pytest.raises(SystemExit):
         main(["sync", "--since", "not-a-date"])
+
+
+def test_cli_reports_a_vault_error_instead_of_a_traceback(cli_env, monkeypatch, capsys):
+    from foollab.cli import main
+    from foollab.vault import VaultError
+
+    def broken(*args, **kwargs):
+        raise VaultError("the vault key no longer matches")
+
+    monkeypatch.setattr("foollab.cli.sync_imap", broken)
+    assert main(["sync"]) == 1
+    assert "no longer matches" in capsys.readouterr().err
+
+
+
+
+def test_cli_reports_missing_imap_configuration_without_a_traceback(cli_env, monkeypatch, capsys):
+    def runtime_error(*args, **kwargs):
+        raise RuntimeError("IMAP is not configured")
+
+    monkeypatch.setattr("foollab.cli.sync_imap", runtime_error)
+    assert main(["sync"]) == 1
+    assert "not configured" in capsys.readouterr().err

@@ -91,6 +91,16 @@ FOOL_LAB_IMAP_FOLDER=INBOX
 FOOL_LAB_IMAP_SEARCH=FROM "fool.com"
 ```
 
+Prefer the **Vault** screen: start `foollab serve`, open `/vault`, and add the same fields there.
+Credentials are encrypted at rest (AES-GCM) with a key in `data/vault.key` (mode 0600), and the mail
+client reads them automatically; the password is never displayed again. The environment variables
+still work as a fallback, with the vault taking precedence.
+
+Back up `vault.key` with the database — without it the stored password cannot be decrypted. This
+protects a copied database, a screenshot, or a commit, not someone who can already read your data
+directory. To supply the key from the environment instead (hosted or test runs), set
+`FOOL_LAB_VAULT_KEY` to URL-safe base64 of 32 random bytes.
+
 Sync opens the folder read-only and never sets the `\Seen` flag. Start wide
 (`FROM "fool.com" SINCE 01-Jan-2019`) to backfill, then narrow once you know what matches.
 

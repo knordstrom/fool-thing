@@ -105,10 +105,15 @@ def _dispatch(step: str, settings: Settings, since: date | None = None) -> dict:
         results: dict[str, dict] = {}
         for inner in SAFE_SEQUENCE:
             # A user who imports mbox/CSV instead of IMAP should still be able to
-            # run the weekly job; only the sync step is skipped.
-            if inner == "sync" and not settings.imap_configured:
-                results[inner] = {"skipped": "IMAP is not configured"}
-                continue
+            # run the weekly job; only the sync step is skipped. Credentials may
+            # come from the vault, so ask the database, not just the environment.
+            if inner == "sync":
+                from .vault import resolve_imap
+
+                with session(settings.db_path) as conn:
+                    if resolve_imap(conn, settings) is None:
+                        results[inner] = {"skipped": "IMAP is not configured"}
+                        continue
             results[inner] = _recorded(inner, settings)
         return results
     if step == "sync":

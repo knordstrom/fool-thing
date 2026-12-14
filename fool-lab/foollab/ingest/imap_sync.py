@@ -14,6 +14,7 @@ from email import message_from_bytes
 from pathlib import Path
 
 from ..config import Settings
+from ..vault import resolve_imap
 from . import body_from_message, parse_date_header, parse_email_row, store_email
 
 
@@ -50,27 +51,28 @@ def sync_imap(
     whole window rather than the newest `limit` messages, otherwise the oldest
     interested messages would still be the ones left behind.
     """
-    if not settings.imap_configured:
+    credentials = resolve_imap(conn, settings)
+    if credentials is None:
         raise RuntimeError(
-            "IMAP is not configured. Set FOOL_LAB_IMAP_HOST, FOOL_LAB_IMAP_USER and "
-            "FOOL_LAB_IMAP_PASSWORD (an app password) in .env"
+            "IMAP is not configured. Add credentials on the Vault page, or set "
+            "FOOL_LAB_IMAP_HOST, FOOL_LAB_IMAP_USER and FOOL_LAB_IMAP_PASSWORD (an app password) in .env"
         )
 
     client: imaplib.IMAP4 | imaplib.IMAP4_SSL
-    if settings.imap_ssl:
-        client = imaplib.IMAP4_SSL(settings.imap_host, settings.imap_port)
+    if credentials.ssl:
+        client = imaplib.IMAP4_SSL(credentials.host, credentials.port)
     else:
-        client = imaplib.IMAP4(settings.imap_host, settings.imap_port)
+        client = imaplib.IMAP4(credentials.host, credentials.port)
 
     stats: dict[str, object] = {"fetched": 0, "inserted": 0, "recommendations": 0}
     settings.raw_mail_dir.mkdir(parents=True, exist_ok=True)
     try:
-        client.login(settings.imap_user or "", settings.imap_password or "")
-        status, _ = client.select(settings.imap_folder, readonly=True)
+        client.login(credentials.user, credentials.password)
+        status, _ = client.select(credentials.folder, readonly=True)
         if status != "OK":
-            raise RuntimeError(f"cannot select folder {settings.imap_folder!r}")
+            raise RuntimeError(f"cannot select folder {credentials.folder!r}")
 
-        search = settings.imap_search
+        search = credentials.search
         if since is not None:
             search = f"({search}) SINCE {imap_date(since)}"
         status, data = client.search(None, search)
