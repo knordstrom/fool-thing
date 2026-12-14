@@ -62,7 +62,7 @@ def cmd_sync(args, settings: Settings) -> int:
     try:
         with session(settings.db_path) as conn:
             stats = sync_imap(conn, settings, limit=args.limit, since=args.since)
-    except VaultError as exc:
+    except (VaultError, RuntimeError) as exc:
         print(f"sync: {exc}", file=sys.stderr)
         return 1
     _print_json(stats)

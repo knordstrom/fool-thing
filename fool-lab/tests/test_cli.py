@@ -149,3 +149,12 @@ def test_cli_reports_a_vault_error_instead_of_a_traceback(cli_env, monkeypatch, 
     assert "no longer matches" in capsys.readouterr().err
 
 
+
+
+def test_cli_reports_missing_imap_configuration_without_a_traceback(cli_env, monkeypatch, capsys):
+    def runtime_error(*args, **kwargs):
+        raise RuntimeError("IMAP is not configured")
+
+    monkeypatch.setattr("foollab.cli.sync_imap", runtime_error)
+    assert main(["sync"]) == 1
+    assert "not configured" in capsys.readouterr().err

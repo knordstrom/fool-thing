@@ -146,10 +146,12 @@ def get_imap(conn: sqlite3.Connection, settings: Settings) -> ImapCredentials | 
         ) from exc
     try:
         data = json.loads(payload.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("payload is not an object")
         if data.get("version") != 1:
             raise ValueError("unsupported payload version")
         return ImapCredentials(**data["imap"])
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise VaultError(
             "the vault payload is corrupt or from a newer version; re-enter the credentials"
         ) from exc

@@ -291,3 +291,38 @@ def test_init_db_adds_the_vault_table_to_an_existing_database(conn):
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='vault_secrets'"
     ).fetchone()
+
+
+def test_a_non_object_payload_is_refused(conn, settings):
+    import json
+
+    from foollab.vault import _AAD, _cipher
+
+    nonce = b"o" * 12
+    conn.execute(
+        "INSERT INTO vault_secrets(name, nonce, ciphertext, updated_at) VALUES('imap', ?, ?, 'now')",
+        (nonce, _cipher(settings).encrypt(nonce, json.dumps(["not", "an", "object"]).encode(), _AAD)),
+    )
+    conn.commit()
+    with pytest.raises(VaultError, match="corrupt"):
+        vault.get_imap(conn, settings)
+
+
+def test_first_write_race_reads_the_winner_key(conn, settings, monkeypatch):
+    import pathlib
+
+    monkeypatch.delenv("FOOL_LAB_VAULT_KEY")
+    path = vault.key_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = bytes(range(32))
+    path.write_bytes(key)
+    path.chmod(0o600)
+
+    monkeypatch.setattr(pathlib.Path, "exists", lambda self: False)
+
+    def racing_open(*args, **kwargs):
+        raise FileExistsError
+
+    monkeypatch.setattr(vault.os, "open", racing_open)
+    vault.put_imap(conn, settings, _creds())
+    assert vault.get_imap(conn, settings).password == "hunter2-secret"
