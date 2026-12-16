@@ -54,6 +54,14 @@ jobs:
       - name: Branch coverage gate (must exceed 85%)
         run: python ../scripts/check_branch_coverage.py coverage.json 85
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Loop preset team tests
+        working-directory: .
+        run: node --test loop-preset/test/
+
       - name: Coverage summary
         run: |
           {

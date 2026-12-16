@@ -1,0 +1,7 @@
+{
+  "name": "Loop engineering",
+  "description": "A gated plan, code, commit, review loop: a lead and six role agents imported from Claude-style agent files.",
+  "lead": "loop",
+  "defaultChild": "loop-planner",
+  "agentsDir": "agents"
+}

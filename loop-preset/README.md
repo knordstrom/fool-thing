@@ -6,7 +6,10 @@ A gated engineering loop for a coding repository:
 plan -> code -> commit -> review -> gate (you approve) -> next round
 ```
 
-This bundle declares seven agent presets. It mounts no runtime code of its own.
+The agents are not hard-coded in one YAML file: each one is a Claude-style markdown file under
+[`agents/`](agents/), and a small loader in [`index.js`](index.js) imports them as DSH agent presets.
+The Lead's subagent tool is wired to the imported role presets, so the Lead starts a teammate with
+`agent_preset` instead of pasting the role's instructions into the prompt.
 
 | Preset | What it is |
 |---|---|
@@ -58,7 +61,59 @@ Consequences:
 3. The Lead spawns `planner`, `db`, `backend`, `frontend`, `committer`, and `reviewer` as named subagents, one round at a time, and keeps them for later rounds. An atom that spans layers is implemented in dependency order: database, then backend, then frontend.
 4. Each round ends at the gate: which atom, its commits (one line each), the PR link if one was opened, the checks, the verdict, and the next atom. Nothing starts again until you approve.
 
-The loop is sequential and gated by design. Roles are differentiated by their preset prompts and by what the Lead tells them; a subagent inherits the Lead's tool set, so the planner and reviewer are told to stay read-only rather than being technically confined. Treat that as policy, not a sandbox.
+The loop is sequential and gated by design. Each role is a separate imported preset, so a teammate gets
+its own persona and its own tools — the planner, committer, and reviewer mount a read-only filesystem
+tool, not the developers' write and edit tools. The Lead still passes the task-specific context, but it
+no longer has to restate the role.
+
+## Agent files and team import
+
+Each agent is one file in [`agents/`](agents/), in the Claude Code subagent format (YAML frontmatter
+plus a markdown persona):
+
+```markdown
+---
+name: loop-db
+title: Loop database developer
+description: Owns schema, migrations, queries and data integrity.
+tools: Read, Write, Edit, Grep, Glob, Bash, TodoWrite, Job
+order: 12
+model: inherit
+---
+
+You are the database developer in a loop-engineering run. ...
+```
+
+- `name` is the preset id; `title`, `description`, and `order` are the preset's roster metadata.
+- `tools` uses Claude Code tool names. The loader maps them to DSH plugins and honours the per-tool
+  switches: `Read` alone mounts `read`, `Read, Write, Edit` mounts all three, and `MultiEdit` adds
+  `apply_patch`. The planner, committer, and reviewer therefore cannot write files even if a prompt
+  tells them to.
+- `model` is accepted for Claude compatibility; child LLM routing follows DSH's own setting.
+- The body becomes the `persona` prefix.
+
+[`team.json`](team.json) names the team, its `lead`, its `defaultChild`, and the agent directory. On
+activation the loader validates the roster (unique names and orders, one lead, a default child that is
+not the lead), registers one preset per file, and configures the lead's subagent tool with
+`allowedAgentPresets` for every teammate. The agent files are read when the bundle activates; change
+an agent by editing its file and reloading the profile.
+
+| Claude-style tool | DSH plugin |
+|---|---|
+| `Read`, `Write`, `Edit`, `MultiEdit` | `dsh-tool-fs` with the matching switches |
+| `Glob`, `Grep`, `LS` | `dsh-tool-fs-search` |
+| `Bash` | `dsh-tool-bash` (or `dsh-tool-pwsh` on Windows) |
+| `Job` | `dsh-tool-jobs` |
+| `TodoWrite` | `dsh-tool-todo` |
+| `AskUserQuestion` | `dsh-tool-ask-user` |
+| `Skill` | `dsh-skill-filesystem` + `dsh-tool-skill` |
+| `Agent`, `Task` | `dsh-tool-subagent` (spawn + fork) + `dsh-tool-subagent-control` |
+| `Present` | `dsh-tool-present` |
+| `WebFetch`, `WebSearch` | `dsh-tool-web` |
+
+To import a different team, copy `agents/`, `team.json`, and `index.js` into another bundle (or change
+`team.json`); the presets are generated from the files, not declared by hand. Run the loader's checks
+with `node --test loop-preset/test/`.
 
 ## Layer ownership
 

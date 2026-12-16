@@ -10,7 +10,7 @@ Research tooling for Motley Fool recommendations — and the agent presets used 
 | Path | What it is |
 |---|---|
 | [`fool-lab/`](fool-lab/README.md) | The application: reads Stock Advisor recommendations from email, labels them with forward returns against a benchmark, tests which slices of history actually separate from the base rate, and ranks open calls. |
-| [`loop-preset/`](loop-preset/README.md) | A DeepSeek Harness bundle declaring a gated plan → code → commit → review loop, with planner, database, backend, frontend, committer, and reviewer presets. Used to build and audit the app. |
+| [`loop-preset/`](loop-preset/README.md) | A DeepSeek Harness bundle that imports Claude-style agent files as a team of presets (lead, planner, database, backend, frontend, committer, reviewer) for a gated plan → code → commit → review loop. Used to build and audit the app. |
 | [`docs/UI-PLAN.md`](docs/UI-PLAN.md) | UI plan and wireframes, now implemented: decision queue, evidence explorer, model report, pipeline runner, forward-testing shadow book. |
 | [`docs/screenshots/`](docs/screenshots/) | Screenshots of the five screens, light and dark, with demo data. |
 
