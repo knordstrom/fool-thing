@@ -62,7 +62,7 @@ jobs:
       - name: Loop preset team tests
         if: matrix.python-version == '3.11'
         working-directory: .
-        run: node --test loop-preset/test/team.test.mjs
+        run: node --test loop-preset/test/*.test.mjs
 
       - name: Coverage summary
         run: |
