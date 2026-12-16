@@ -55,12 +55,14 @@ jobs:
         run: python ../scripts/check_branch_coverage.py coverage.json 85
 
       - uses: actions/setup-node@v4
+        if: matrix.python-version == '3.11'
         with:
           node-version: "22"
 
       - name: Loop preset team tests
+        if: matrix.python-version == '3.11'
         working-directory: .
-        run: node --test loop-preset/test/
+        run: node --test loop-preset/test/team.test.mjs
 
       - name: Coverage summary
         run: |

@@ -21,6 +21,10 @@
 // DSH tool plugins, and the body becomes the persona prompt. `title`, `order`
 // and `model` are optional; `model` is accepted for Claude compatibility and
 // the child LLM follows DSH's own routing.
+//
+// The frontmatter reader is a flat `key: value` subset of YAML, with comma
+// lists or block lists for `tools`. Block scalars and nested mappings are not
+// parsed; keep those out of agent files.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -74,15 +78,30 @@ export function parseAgentFile(text, file = "agent") {
   const header = text.slice(4, end);
   const body = text.slice(end + 4).trim();
   const meta = {};
-  for (const rawLine of header.split("\n")) {
-    const line = rawLine.trimEnd();
+  const lines = header.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trimEnd();
     if (!line.trim() || line.trim().startsWith("#")) continue;
     const split = line.indexOf(":");
     if (split === -1) {
       throw new Error(`${file}: malformed frontmatter line: ${line.trim()}`);
     }
     const key = line.slice(0, split).trim();
-    meta[key] = unquote(line.slice(split + 1).trim());
+    let value = line.slice(split + 1).trim();
+    if (value === "" && key === "tools") {
+      // YAML block list: tools: followed by "  - Read" lines.
+      const items = [];
+      while (index + 1 < lines.length && /^\s*-\s+/.test(lines[index + 1])) {
+        index += 1;
+        items.push(lines[index].replace(/^\s*-\s+/, "").trim());
+      }
+      meta[key] = items.join(",");
+      continue;
+    }
+    if (value.startsWith("[") && value.endsWith("]")) {
+      value = value.slice(1, -1);
+    }
+    meta[key] = unquote(value);
   }
 
   const tools = (meta.tools || "")
@@ -202,7 +221,7 @@ export function buildPlugins(agent, team, members) {
         read: has("Read"),
         write: has("Write"),
         edit: has("Edit"),
-        readImage: false,
+        readImage: has("Read"),
         applyPatch: has("MultiEdit"),
       },
     });
@@ -297,24 +316,49 @@ export function buildDefinitions(dir = HERE) {
 
 export const inject = ["agentPresets"];
 
+/** Throw when any registered preset is missing or broken in the roster. */
+export async function assertMounted(ctx, ids) {
+  const roster = await ctx.agentPresets.list();
+  const byId = new Map(roster.map((row) => [row.id, row]));
+  const problems = [];
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (row === undefined) {
+      problems.push(`${id}: missing after registration`);
+    } else if (row.broken !== undefined) {
+      problems.push(`${id}: ${row.broken}`);
+    }
+  }
+  if (problems.length > 0) {
+    throw new Error(`loop team presets failed to activate: ${problems.join("; ")}`);
+  }
+}
+
 /** Register the imported agents as presets for the lifetime of this plugin. */
 export async function apply(ctx, config = {}) {
   const dir = config.dir || HERE;
   const definitions = buildDefinitions(dir);
   const disposers = [];
+  const disposeAll = async () => {
+    await Promise.all(disposers.map((dispose) => dispose()));
+  };
   try {
     for (const definition of definitions) {
       disposers.push(await ctx.agentPresets.register(definition));
     }
+    // The registry keeps a definition whose plugins failed to activate and only
+    // reports it as broken; check the roster so half a team cannot look loaded.
+    await assertMounted(
+      ctx,
+      definitions.map((definition) => definition.id),
+    );
   } catch (error) {
-    for (const dispose of disposers) {
-      await dispose();
-    }
+    await disposeAll();
     throw error;
   }
   ctx.effect(
-    () => () => {
-      for (const dispose of disposers) void dispose();
+    () => async () => {
+      await disposeAll();
     },
     "loop-team",
   );

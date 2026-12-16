@@ -61,10 +61,12 @@ Consequences:
 3. The Lead spawns `planner`, `db`, `backend`, `frontend`, `committer`, and `reviewer` as named subagents, one round at a time, and keeps them for later rounds. An atom that spans layers is implemented in dependency order: database, then backend, then frontend.
 4. Each round ends at the gate: which atom, its commits (one line each), the PR link if one was opened, the checks, the verdict, and the next atom. Nothing starts again until you approve.
 
-The loop is sequential and gated by design. Each role is a separate imported preset, so a teammate gets
-its own persona and its own tools — the planner, committer, and reviewer mount a read-only filesystem
-tool, not the developers' write and edit tools. The Lead still passes the task-specific context, but it
-no longer has to restate the role.
+The loop is sequential and gated by design. Each role is a separate imported preset with its own
+persona and tools, and the Lead starts a teammate with `agent_preset` and passes only the task-specific
+context. The Lead's own tool list is read-only: planning and delegation need no file edits, and it
+drives git and tests through Bash. Role separation remains policy plus narrower tools — every role
+keeps Bash, which can modify files — so review and the human gate are still the safety net, not a
+sandbox.
 
 ## Agent files and team import
 
@@ -87,20 +89,26 @@ You are the database developer in a loop-engineering run. ...
 - `name` is the preset id; `title`, `description`, and `order` are the preset's roster metadata.
 - `tools` uses Claude Code tool names. The loader maps them to DSH plugins and honours the per-tool
   switches: `Read` alone mounts `read`, `Read, Write, Edit` mounts all three, and `MultiEdit` adds
-  `apply_patch`. The planner, committer, and reviewer therefore cannot write files even if a prompt
-  tells them to.
+  `apply_patch`. The planner, committer, and reviewer therefore get a read-only filesystem tool
+  (`read` without `write` or `edit`). That narrows the fs tool only: `Bash` is still mounted for git
+  and tests, so a shell redirect can still change the tree. Read-only is policy plus narrower tools,
+  not a sandbox.
 - `model` is accepted for Claude compatibility; child LLM routing follows DSH's own setting.
 - The body becomes the `persona` prefix.
 
-[`team.json`](team.json) names the team, its `lead`, its `defaultChild`, and the agent directory. On
+[`team.json`](team.json) names the `lead`, the `defaultChild`, and the agent directory. On
 activation the loader validates the roster (unique names and orders, one lead, a default child that is
-not the lead), registers one preset per file, and configures the lead's subagent tool with
-`allowedAgentPresets` for every teammate. The agent files are read when the bundle activates; change
-an agent by editing its file and reloading the profile.
+not the lead), registers one preset per file, checks the roster for activation failures, and
+configures the lead's subagent tool with `allowedAgentPresets` for every teammate. If any preset is
+broken, the whole team is unregistered and activation reports the failure. The agent files are read
+when the bundle activates; change an agent by editing its file and reloading the profile.
+
+The frontmatter reader supports flat `key: value` lines and comma or block lists for `tools`; block
+scalars such as `description: >` and nested mappings are not parsed, so keep agent files in that subset.
 
 | Claude-style tool | DSH plugin |
 |---|---|
-| `Read`, `Write`, `Edit`, `MultiEdit` | `dsh-tool-fs` with the matching switches |
+| `Read`, `Write`, `Edit`, `MultiEdit` | `dsh-tool-fs` with matching switches (`Read` also mounts `read_image`; `MultiEdit` adds `apply_patch`) |
 | `Glob`, `Grep`, `LS` | `dsh-tool-fs-search` |
 | `Bash` | `dsh-tool-bash` (or `dsh-tool-pwsh` on Windows) |
 | `Job` | `dsh-tool-jobs` |

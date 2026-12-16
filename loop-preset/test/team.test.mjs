@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { apply, buildDefinitions, loadTeam, parseAgentFile } from "../index.js";
+import { apply, assertMounted, buildDefinitions, loadTeam, parseAgentFile } from "../index.js";
 
 const ORDER = [
   "loop",
@@ -46,7 +46,7 @@ test("tool lists map to DSH families and read-only roles stay read-only", () => 
     read: true,
     write: false,
     edit: false,
-    readImage: false,
+    readImage: true,
     applyPatch: false,
   });
   assert.equal(fsConfig("loop-db").write, true);
@@ -55,8 +55,20 @@ test("tool lists map to DSH families and read-only roles stay read-only", () => 
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "tool-ask-user"));
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "compaction"));
   assert.ok(byId["loop-db"].plugins.some((plugin) => plugin.id === "tool-todo"));
+  assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "tool-jobs"));
+  assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "tool-skill"));
+  assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "skill-filesystem"));
+  assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "present"));
   const shell = process.platform === "win32" ? "tool-pwsh" : "tool-bash";
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === shell));
+});
+
+test("tools can be a YAML block list", () => {
+  const agent = parseAgentFile(
+    "---\nname: loop-x\ndescription: d\ntools:\n  - Read\n  - Grep\norder: 1\n---\nbody",
+    "x.md",
+  );
+  assert.deepEqual(agent.tools, ["Read", "Grep"]);
 });
 
 test("frontmatter problems are reported with the file name", () => {
@@ -104,6 +116,7 @@ test("apply registers every preset and disposes them together", async () => {
           disposed += 1;
         };
       },
+      list: async () => ORDER.map((id) => ({ id })),
     },
     effect: (callback) => {
       cleanup = callback();
@@ -112,7 +125,66 @@ test("apply registers every preset and disposes them together", async () => {
   await apply(ctx, {});
   assert.deepEqual(registered.map((definition) => definition.id), ORDER);
   assert.equal(typeof cleanup, "function");
-  cleanup();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await cleanup();
   assert.equal(disposed, ORDER.length);
+});
+
+test("a broken preset unloads the whole team", async () => {
+  const registered = [];
+  let disposed = 0;
+  const ctx = {
+    agentPresets: {
+      register: async (definition) => {
+        registered.push(definition.id);
+        return async () => {
+          disposed += 1;
+        };
+      },
+      list: async () =>
+        ORDER.map((id) => (id === "loop-db" ? { id, broken: "missing plugin" } : { id })),
+    },
+    effect: () => {
+      throw new Error("effect must not be registered for a broken team");
+    },
+  };
+  await assert.rejects(() => apply(ctx, {}), /loop team presets failed to activate: loop-db: missing plugin/);
+  assert.equal(registered.length, ORDER.length);
+  assert.equal(disposed, ORDER.length);
+});
+
+test("a registration failure disposes the presets that already mounted", async () => {
+  const registered = [];
+  let disposed = 0;
+  const ctx = {
+    agentPresets: {
+      register: async (definition) => {
+        if (definition.id === "loop-backend") {
+          throw new Error("duplicate agent preset: loop-backend");
+        }
+        registered.push(definition.id);
+        return async () => {
+          disposed += 1;
+        };
+      },
+      list: async () => [],
+    },
+    effect: () => {
+      throw new Error("effect must not be registered after a failure");
+    },
+  };
+  await assert.rejects(() => apply(ctx, {}), /duplicate agent preset/);
+  assert.equal(disposed, registered.length);
+  assert.equal(disposed, 3);
+});
+
+test("assertMounted reports missing and broken presets", async () => {
+  const ctx = {
+    agentPresets: {
+      list: async () => [{ id: "loop", broken: "bad plugin" }],
+    },
+  };
+  await assert.rejects(
+    () => assertMounted(ctx, ["loop", "loop-planner"]),
+    /loop: bad plugin; loop-planner: missing after registration/,
+  );
 });
