@@ -54,6 +54,10 @@ test("tool lists map to DSH families and read-only roles stay read-only", () => 
   assert.equal(fsConfig("loop-committer").edit, false);
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "tool-ask-user"));
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "compaction"));
+  assert.deepEqual(
+    byId["loop-planner"].plugins.find((plugin) => plugin.id === "tool-fs-search").config,
+    { sampleOverCapGlobResults: false },
+  );
   assert.ok(byId["loop-db"].plugins.some((plugin) => plugin.id === "tool-todo"));
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "tool-jobs"));
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === "tool-skill"));
@@ -63,12 +67,28 @@ test("tool lists map to DSH families and read-only roles stay read-only", () => 
   assert.ok(byId["loop"].plugins.some((plugin) => plugin.id === shell));
 });
 
-test("tools can be a YAML block list", () => {
+test("tools can be a YAML block list and quoted entries are unquoted", () => {
   const agent = parseAgentFile(
-    "---\nname: loop-x\ndescription: d\ntools:\n  - Read\n  - Grep\norder: 1\n---\nbody",
+    "---\nname: loop-x\ndescription: d\ntools:\n  - \"Read\"\n  - Grep\n  - 'Glob'\norder: 1\n---\nbody",
     "x.md",
   );
-  assert.deepEqual(agent.tools, ["Read", "Grep"]);
+  assert.deepEqual(agent.tools, ["Read", "Grep", "Glob"]);
+  const inline = parseAgentFile(
+    "---\nname: loop-y\ndescription: d\ntools: [\"Read\", Grep]\n---\nbody",
+    "y.md",
+  );
+  assert.deepEqual(inline.tools, ["Read", "Grep"]);
+});
+
+test("unsupported YAML constructs fail loudly", () => {
+  assert.throws(
+    () => parseAgentFile("---\nname: x\ndescription: >\n  long text\n---\nbody", "x.md"),
+    /x\.md: block scalars are not supported \(description\)/,
+  );
+  assert.throws(
+    () => parseAgentFile("---\nname: x\ndescription: d\nmeta:\n  a: b\n---\nbody", "x.md"),
+    /x\.md: nested mappings are not supported \(meta\)/,
+  );
 });
 
 test("frontmatter problems are reported with the file name", () => {

@@ -103,8 +103,9 @@ configures the lead's subagent tool with `allowedAgentPresets` for every teammat
 broken, the whole team is unregistered and activation reports the failure. The agent files are read
 when the bundle activates; change an agent by editing its file and reloading the profile.
 
-The frontmatter reader supports flat `key: value` lines and comma or block lists for `tools`; block
-scalars such as `description: >` and nested mappings are not parsed, so keep agent files in that subset.
+The frontmatter reader supports flat `key: value` lines and comma or block lists for `tools`. Block
+scalars such as `description: >` and nested mappings are rejected with an error instead of being
+imported half-parsed, so keep agent files in that subset.
 
 | Claude-style tool | DSH plugin |
 |---|---|

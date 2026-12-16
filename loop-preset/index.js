@@ -93,10 +93,16 @@ export function parseAgentFile(text, file = "agent") {
       const items = [];
       while (index + 1 < lines.length && /^\s*-\s+/.test(lines[index + 1])) {
         index += 1;
-        items.push(lines[index].replace(/^\s*-\s+/, "").trim());
+        items.push(unquote(lines[index].replace(/^\s*-\s+/, "").trim()));
       }
       meta[key] = items.join(",");
       continue;
+    }
+    if (/^[>|][+-]?$/.test(value)) {
+      throw new Error(`${file}: block scalars are not supported (${key})`);
+    }
+    if (value === "" && index + 1 < lines.length && /^\s+\S/.test(lines[index + 1])) {
+      throw new Error(`${file}: nested mappings are not supported (${key})`);
     }
     if (value.startsWith("[") && value.endsWith("]")) {
       value = value.slice(1, -1);
@@ -106,7 +112,7 @@ export function parseAgentFile(text, file = "agent") {
 
   const tools = (meta.tools || "")
     .split(",")
-    .map((tool) => tool.trim())
+    .map((tool) => unquote(tool.trim()))
     .filter(Boolean);
   const order = meta.order === undefined ? 999 : Number(meta.order);
   const agent = {
@@ -227,7 +233,12 @@ export function buildPlugins(agent, team, members) {
     });
   }
   if (has("Glob") || has("Grep") || has("LS")) {
-    plugins.push({ id: "tool-fs-search", name: "@deepseek-ai/dsh-tool-fs-search" });
+    plugins.push({
+      id: "tool-fs-search",
+      name: "@deepseek-ai/dsh-tool-fs-search",
+      // Required by the plugin; it has no fallback of its own.
+      config: { sampleOverCapGlobResults: false },
+    });
   }
   if (has("Job")) {
     plugins.push({ id: "tool-jobs", name: "@deepseek-ai/dsh-tool-jobs" });
@@ -340,7 +351,8 @@ export async function apply(ctx, config = {}) {
   const definitions = buildDefinitions(dir);
   const disposers = [];
   const disposeAll = async () => {
-    await Promise.all(disposers.map((dispose) => dispose()));
+    // A failing disposer must not replace the activation error being reported.
+    await Promise.allSettled(disposers.map((dispose) => dispose()));
   };
   try {
     for (const definition of definitions) {
