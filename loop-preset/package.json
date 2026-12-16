@@ -1,15 +1,19 @@
 {
   "name": "@local/dsh-loop-preset",
-  "version": "1.4.1",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Loop engineering presets: a gated plan, code, commit, review loop with atomic commits and pull requests.",
+  "description": "Loop engineering team: Claude-style agent files imported as DSH presets with a lead that delegates by preset.",
   "exports": {
+    ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
+    "index.js",
     "cordis.patch.yml",
+    "team.json",
+    "agents",
     "locale/*.json",
     "icon.svg",
     "README.md"

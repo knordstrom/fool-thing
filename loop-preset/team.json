@@ -1,0 +1,5 @@
+{
+  "lead": "loop",
+  "defaultChild": "loop-planner",
+  "agentsDir": "agents"
+}
